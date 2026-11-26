@@ -71,6 +71,8 @@ fun HeroWeatherAnimationLayer(
   weather: WeatherInfo,
   coastalPalette: CoastalGradientPalette,
   reducedMotion: Boolean = false,
+  tiltX: Float = 0f,
+  tiltY: Float = 0f,
   modifier: Modifier = Modifier,
 ) {
   val isDark = LocalLauncherIsDark.current
@@ -149,6 +151,8 @@ fun HeroWeatherAnimationLayer(
           shimmerBreath = shimmerBreath,
           clouds = clouds.take(2),
           motes = breezeMotes,
+          tiltX = tiltX,
+          tiltY = tiltY,
         )
       }
       WeatherEffectType.HEAT_HAZE -> {
@@ -160,6 +164,8 @@ fun HeroWeatherAnimationLayer(
           fastCycle = fastCycle,
           shimmerBreath = shimmerBreath,
           reusablePath = reusablePath,
+          tiltX = tiltX,
+          tiltY = tiltY,
         )
       }
       WeatherEffectType.CLOUDY -> {
@@ -192,6 +198,7 @@ fun HeroWeatherAnimationLayer(
           palette = coastalPalette,
           fastCycle = fastCycle,
           drops = rainDrops,
+          tiltX = tiltX,
         )
       }
       WeatherEffectType.THUNDERSTORM -> {
@@ -219,6 +226,7 @@ fun HeroWeatherAnimationLayer(
           fastCycle = fastCycle,
           drops = rainDrops,
           isStorm = true,
+          tiltX = tiltX,
         )
       }
     }
@@ -272,8 +280,14 @@ private fun DrawScope.drawClearCoastalBreeze(
   shimmerBreath: Float,
   clouds: List<CoastalCloudSpec>,
   motes: List<BreezeMoteSpec>,
+  tiltX: Float = 0f,
+  tiltY: Float = 0f,
 ) {
-  val haloCenter = Offset(w * 0.84f, h * 0.24f)
+  val haloCenter =
+    Offset(
+      x = w * (0.84f - (tiltX.coerceIn(-1f, 1f) * 0.06f)),
+      y = h * (0.24f + (tiltY.coerceIn(-1f, 1f) * 0.05f)),
+    )
   val haloRadius = h * (0.58f + shimmerBreath * 0.08f)
   val haloColor = if (isDay) lerp(WeatherHeatGold, palette.sunsetWash, 0.35f) else WeatherRainCyan
   val haloAlpha = if (isDark) 0.14f else 0.16f
@@ -323,8 +337,14 @@ private fun DrawScope.drawHeatHazeDistortion(
   fastCycle: Float,
   shimmerBreath: Float,
   reusablePath: Path,
+  tiltX: Float = 0f,
+  tiltY: Float = 0f,
 ) {
-  val sunCenter = Offset(w * (0.80f + shimmerBreath * 0.04f), h * 0.22f)
+  val sunCenter =
+    Offset(
+      x = w * (0.80f + shimmerBreath * 0.04f - tiltX.coerceIn(-1f, 1f) * 0.06f),
+      y = h * (0.22f + tiltY.coerceIn(-1f, 1f) * 0.05f),
+    )
   val sunRadius = h * (0.82f + shimmerBreath * 0.10f)
   val coronaColor = lerp(WeatherHeatGold, WeatherHeatCoral, 0.45f)
   drawSoftRadialPuff(
@@ -455,18 +475,21 @@ private fun DrawScope.drawTropicalRain(
   fastCycle: Float,
   drops: List<RainDropSpec>,
   isStorm: Boolean = false,
+  tiltX: Float = 0f,
 ) {
   val dropColorPrimary = lerp(WeatherRainCyan, Color.White, 0.35f)
   val dropColorSunsetTint = lerp(palette.sunsetWash, WeatherRainCyan, 0.55f)
   val speedBoost = if (isStorm) 2 else 1
   val modeScale = if (isDark) 0.48f else 0.38f
+  val tiltWindBias = tiltX.coerceIn(-1f, 1f) * 0.45f
 
   drops.forEachIndexed { idx, drop ->
     val t = ((fastCycle * drop.speedMultiple * speedBoost) + drop.phaseOffset) % 1f
     val headY = t * h * 0.96f
     val lengthPx = drop.lengthDp.dp.toPx() * (if (isStorm) 1.25f else 1f)
-    val windLeanPx = -lengthPx * (if (isStorm) 0.28f else 0.18f)
-    val startX = drop.xFraction * w + (t * h * (if (isStorm) -0.12f else -0.07f))
+    val windLeanPx = -lengthPx * ((if (isStorm) 0.28f else 0.18f) - tiltWindBias)
+    val horizontalDriftRatio = (if (isStorm) -0.12f else -0.07f) + (tiltWindBias * 0.35f)
+    val startX = drop.xFraction * w + (t * h * horizontalDriftRatio)
     val wrappedX = ((startX % w) + w) % w
 
     val fade = heroVerticalFade(headY, h)

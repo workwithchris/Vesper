@@ -1,6 +1,7 @@
 package com.example.util
 
 import com.example.model.DrawerQuickAction
+import com.example.model.HomeMode
 import com.example.model.LauncherSettings
 import java.util.Calendar
 
@@ -10,11 +11,47 @@ object FocusAndSearchUtils {
   private val DOMAIN_OR_URL_REGEX =
     Regex("^(https?://)?([a-zA-Z0-9-]+\\.)+[a-zA-Z]{2,}(/.*)?$")
 
+  fun resolveEffectiveHomeMode(
+    settings: LauncherSettings,
+    nowMillis: Long = System.currentTimeMillis(),
+  ): HomeMode {
+    if (settings.activeHomeMode != HomeMode.DEFAULT) {
+      return settings.activeHomeMode
+    }
+    if (!settings.autoSwitchHomeMode) {
+      return HomeMode.DEFAULT
+    }
+    val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+    val dayOfWeek = cal.get(Calendar.DAY_OF_WEEK)
+    val hour = cal.get(Calendar.HOUR_OF_DAY)
+    return when {
+      dayOfWeek == Calendar.SATURDAY || dayOfWeek == Calendar.SUNDAY -> HomeMode.WEEKEND
+      hour in 9..16 -> HomeMode.DEEP_WORK
+      hour >= 19 || hour < 6 -> HomeMode.CALM
+      else -> HomeMode.DEFAULT
+    }
+  }
+
+  fun isWindDownActive(
+    settings: LauncherSettings,
+    nowMillis: Long = System.currentTimeMillis(),
+  ): Boolean {
+    if (!settings.windDownEnabled) return false
+    return isFocusScheduleActive(
+      startMinutes = settings.windDownStartMinutes,
+      endMinutes = settings.windDownEndMinutes,
+      nowMillis = nowMillis,
+    )
+  }
+
   fun isFocusModeActive(
     settings: LauncherSettings,
     nowMillis: Long = System.currentTimeMillis(),
   ): Boolean {
     if (settings.focusModeManualEnabled || settings.focusTimerEndMillis > nowMillis) {
+      return true
+    }
+    if (resolveEffectiveHomeMode(settings, nowMillis).enablesFocusShield) {
       return true
     }
     if (!settings.focusScheduleEnabled) return false

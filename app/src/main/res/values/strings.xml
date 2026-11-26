@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">Vesper</string>
-    <string name="search_apps_hint">Search apps</string>
+    <string name="search_apps_hint">Search apps, units, math, or settings</string>
     <string name="find_app_hint">Find an app</string>
     <string name="all_apps_title">All apps</string>
     <string name="favorites_header">FAVORITES</string>
@@ -19,4 +19,29 @@
     <string name="folders_header">FOLDERS</string>
     <string name="create_folder">Create folder</string>
     <string name="replay_welcome">Replay welcome setup</string>
+
+    <!-- Prominent Disclosures & Privacy -->
+    <string name="notification_access_disclosure_title">On-Device Notification Access</string>
+    <string name="notification_access_disclosure_body">Vesper uses Android Notification Access strictly on your device to:\n\n• Show live Now-Playing track controls on your Home screen\n• Display subtle unread badge dots on your apps and folders\n\nVesper never stores notification text, never logs your messages, and never sends notification data off your device.</string>
+    <string name="notification_access_disclosure_confirm">Open Android Settings</string>
+    <string name="notification_access_disclosure_cancel">Not now</string>
+
+    <!-- Focus Timer Notifications -->
+    <string name="focus_notification_channel_name">Focus Timers</string>
+    <string name="focus_notification_channel_desc">Gentle reminders when a Focus session or timed app launch completes</string>
+    <string name="focus_timer_done_title">Focus session complete</string>
+    <string name="focus_timer_done_body">Take a breath — your Vesper focus window has ended.</string>
+    <string name="timed_focus_done_title">Timed app window complete</string>
+    <string name="timed_focus_done_body">Your %1$dm check-in for %2$s is up. Tap to return to Vesper.</string>
+
+    <!-- About & Backup -->
+    <string name="about_section_header">ABOUT VESPER</string>
+    <string name="about_privacy_title">Privacy &amp; Permissions</string>
+    <string name="about_privacy_summary">Local-first, zero ads, zero telemetry</string>
+    <string name="about_licenses_title">Open-source licenses</string>
+    <string name="backup_export_file">Export .vesper.json file</string>
+    <string name="backup_import_file">Import .vesper.json file</string>
+    <string name="widgets_section_title">PINNED WIDGETS</string>
+    <string name="widgets_add_button">Add widget</string>
+    <string name="widgets_empty_hint">Pin any Android widget (Calendar, Tasks, Music, Smart Home) right here.</string>
 </resources>

@@ -2,11 +2,10 @@ package com.example.ui.settings
 
 import android.Manifest
 import android.app.Activity
-import android.app.KeyguardManager
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -38,10 +37,13 @@ import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.BatteryFull
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.BrightnessHigh
 import androidx.compose.material.icons.outlined.BrightnessMedium
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.DirectionsWalk
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.outlined.GraphicEq
@@ -51,12 +53,18 @@ import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockClock
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.NightsStay
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PanToolAlt
 import androidx.compose.material.icons.outlined.QueryStats
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.ScreenLockRotation
 import androidx.compose.material.icons.outlined.SelfImprovement
+import androidx.compose.material.icons.outlined.Sensors
 import androidx.compose.material.icons.outlined.SlowMotionVideo
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Style
@@ -64,6 +72,11 @@ import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Vibration
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Thermostat
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material.icons.outlined.Water
@@ -84,6 +97,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -98,16 +112,24 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.media.hasNotificationListenerAccess
+import com.example.media.openNotificationListenerSettings
 import com.example.model.AccentOption
 import com.example.model.AdaptiveIconShape
 import com.example.model.AppFolder
 import com.example.model.AppInfo
+import com.example.model.AppLayoutStyle
+import com.example.model.ClockFormatPreference
 import com.example.model.ClockStyle
 import com.example.model.HomeGestureAction
+import com.example.model.HomeMode
 import com.example.model.LauncherUiState
 import com.example.model.ScrollSpeed
+import com.example.model.ShakeGestureAction
+import com.example.model.TemperatureUnit
 import com.example.model.ThemeMode
 import com.example.model.WeatherLocation
+import com.example.sensors.hasActivityRecognitionPermission
 import com.example.ui.components.BackupRestoreDialog
 import com.example.ui.components.FavoriteAppsPickerDialog
 import com.example.ui.components.FocusScheduleDialog
@@ -116,8 +138,10 @@ import com.example.ui.components.HiddenAppsDialog
 import com.example.ui.components.MindfulAppsPickerDialog
 import com.example.ui.components.MindfulInsightsDialog
 import com.example.ui.components.WeatherCityPickerDialog
+import com.example.ui.home.HomeModePickerDialog
 import com.example.util.FocusAndSearchUtils
 import com.example.util.LauncherHapticEvent
+import com.example.util.SecurityAuthHelper
 import com.example.util.rememberLauncherHaptics
 import com.example.data.AppRepository
 import kotlinx.coroutines.launch
@@ -184,6 +208,29 @@ fun SettingsScreen(
   onToggleRespectIndividualShapes: (Boolean) -> Unit = {},
   onToggleUseDeviceLocation: (Boolean) -> Unit = {},
   onUseDeviceLocation: () -> Unit = {},
+  onSelectAppLayoutStyle: (AppLayoutStyle) -> Unit = {},
+  onSelectDrawerLayoutStyle: (AppLayoutStyle) -> Unit = {},
+  onToggleFlipToFocus: (Boolean) -> Unit = {},
+  onToggleAmbientLightAdaptive: (Boolean) -> Unit = {},
+  onToggleWeatherPhysicsShimmer: (Boolean) -> Unit = {},
+  onSelectShakeGestureAction: (ShakeGestureAction) -> Unit = {},
+  onToggleStepCounter: (Boolean) -> Unit = {},
+  onSelectDailyStepGoal: (Int) -> Unit = {},
+  onToggleCompassBarometer: (Boolean) -> Unit = {},
+  onToggleDeskClockMode: (Boolean) -> Unit = {},
+  onSelectHomeMode: (HomeMode) -> Unit = {},
+  onToggleAutoSwitchHomeMode: (Boolean) -> Unit = {},
+  onSaveModeFavorites: (HomeMode, List<AppInfo>) -> Unit = { _, _ -> },
+  onToggleWindDown: (Boolean) -> Unit = {},
+  onSaveWindDownSchedule: (Int, Int) -> Unit = { _, _ -> },
+  onToggleNowPlaying: (Boolean) -> Unit = {},
+  onToggleFocusChimes: (Boolean) -> Unit = {},
+  onToggleSwipeAppShortcuts: (Boolean) -> Unit = {},
+  onSelectClockFormat: (ClockFormatPreference) -> Unit = {},
+  onSelectTemperatureUnit: (TemperatureUnit) -> Unit = {},
+  onToggleNotificationBadges: (Boolean) -> Unit = {},
+  onSelectIconPack: (String?) -> Unit = {},
+  initialSectionKey: String? = null,
 ) {
   val context = LocalContext.current
   val snackbarHostState = remember { SnackbarHostState() }
@@ -199,8 +246,13 @@ fun SettingsScreen(
 
   var showThemeDialog by remember { mutableStateOf(false) }
   var showClockStyleDialog by remember { mutableStateOf(false) }
+  var showClockFormatDialog by remember { mutableStateOf(false) }
+  var showTempUnitDialog by remember { mutableStateOf(false) }
+  var showIconPackDialog by remember { mutableStateOf(false) }
   var showWallpaperOptionsDialog by remember { mutableStateOf(false) }
   var showIconShapeDialog by remember { mutableStateOf(false) }
+  var showAppLayoutDialog by remember { mutableStateOf(false) }
+  var showDrawerLayoutDialog by remember { mutableStateOf(false) }
   var showCityPickerDialog by remember { mutableStateOf(false) }
   var showFavoritesDialog by remember { mutableStateOf(false) }
   var editingFolder by remember { mutableStateOf<AppFolder?>(null) }
@@ -215,17 +267,77 @@ fun SettingsScreen(
   var showScrollSpeedDialog by remember { mutableStateOf(false) }
   var showBackupDialog by remember { mutableStateOf(false) }
   var showAboutDialog by remember { mutableStateOf(false) }
+  var showPrivacyDialog by remember { mutableStateOf(false) }
+  var showLicensesDialog by remember { mutableStateOf(false) }
+  var showNotificationDisclosureDialog by remember { mutableStateOf(false) }
+  var showShakeActionDialog by remember { mutableStateOf(false) }
+  var showStepGoalDialog by remember { mutableStateOf(false) }
+  var showHomeModeDialog by remember { mutableStateOf(false) }
+  var customizingModeFavorites by remember { mutableStateOf<HomeMode?>(null) }
+  var showWindDownHoursDialog by remember { mutableStateOf(false) }
 
+  var pendingAuthSuccessAction by remember { mutableStateOf<(() -> Unit)?>(null) }
   val hiddenAppsAuthLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+      val action = pendingAuthSuccessAction
+      pendingAuthSuccessAction = null
       if (result.resultCode == Activity.RESULT_OK) {
-        showHiddenAppsDialog = true
+        action?.invoke()
       } else {
         scope.launch {
-          snackbarHostState.showSnackbar("Authentication required to view hidden apps")
+          snackbarHostState.showSnackbar("Authentication required")
         }
       }
     }
+
+  fun runBiometricOrCredentialAuth(title: String, subtitle: String, onSuccess: () -> Unit) {
+    SecurityAuthHelper.authenticate(
+      context = context,
+      title = title,
+      subtitle = subtitle,
+      onAuthenticated = onSuccess,
+      onLegacyIntentFallback = { intent ->
+        pendingAuthSuccessAction = onSuccess
+        runCatching { hiddenAppsAuthLauncher.launch(intent) }.onFailure {
+          pendingAuthSuccessAction = null
+          scope.launch { snackbarHostState.showSnackbar("Authentication unavailable on this device") }
+        }
+      },
+      onUnavailableOrCancelled = {
+        scope.launch { snackbarHostState.showSnackbar("Authentication cancelled") }
+      },
+    )
+  }
+
+  LaunchedEffect(initialSectionKey) {
+    when (initialSectionKey) {
+      "appearance_theme" -> showThemeDialog = true
+      "appearance_clock" -> showClockStyleDialog = true
+      "appearance_wallpaper" -> showWallpaperOptionsDialog = true
+      "appearance_icon_pack" -> showIconPackDialog = true
+      "weather_location" -> showCityPickerDialog = true
+      "home_modes" -> showHomeModeDialog = true
+      "focus_mode" -> showFocusScheduleDialog = true
+      "backup_restore" -> showBackupDialog = true
+      "about_privacy" -> showPrivacyDialog = true
+      "notifications_badges" -> {
+        if (!hasNotificationListenerAccess(context)) {
+          showNotificationDisclosureDialog = true
+        }
+      }
+      "hidden_apps" -> {
+        if (settings.lockHiddenApps) {
+          runBiometricOrCredentialAuth(
+            title = "Hidden apps",
+            subtitle = "Authenticate to view or unhide apps",
+          ) { showHiddenAppsDialog = true }
+        } else {
+          showHiddenAppsDialog = true
+        }
+      }
+      else -> Unit
+    }
+  }
 
   var pendingWallpaperTarget by remember { mutableStateOf(AppRepository.WallpaperTarget.HOME_AND_LOCK) }
   val wallpaperPickerLauncher =
@@ -257,6 +369,18 @@ fun SettingsScreen(
         onToggleUseDeviceLocation(false)
         scope.launch {
           snackbarHostState.showSnackbar("Location permission is required to detect your city")
+        }
+      }
+    }
+
+  val stepPermissionLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+      if (granted) {
+        onToggleStepCounter(true)
+      } else {
+        onToggleStepCounter(true) // Allow card to render with quick Enable CTA
+        scope.launch {
+          snackbarHostState.showSnackbar("Allow Activity Recognition to count daily steps")
         }
       }
     }
@@ -398,6 +522,21 @@ fun SettingsScreen(
           }
         }
 
+        val selectedIconPackLabel =
+          remember(settings.selectedIconPackPackage, uiState.availableIconPacks) {
+            val pkg = settings.selectedIconPackPackage
+            if (pkg.isNullOrBlank()) "Vesper Adaptive"
+            else uiState.availableIconPacks.firstOrNull { it.packageName == pkg }?.label ?: pkg
+          }
+
+        SettingsValueRow(
+          icon = Icons.Outlined.Palette,
+          title = "Icon pack",
+          value = selectedIconPackLabel,
+          onClick = { showIconPackDialog = true },
+          testTag = "settings_icon_pack_row",
+        )
+
         SettingsValueRow(
           icon = Icons.Outlined.Category,
           title = "Icon shape",
@@ -421,6 +560,14 @@ fun SettingsScreen(
           value = settings.clockStyle.label,
           onClick = { showClockStyleDialog = true },
           testTag = "settings_clock_style_row",
+        )
+
+        SettingsValueRow(
+          icon = Icons.Outlined.AccessTime,
+          title = "Clock format",
+          value = settings.clockFormat.label,
+          onClick = { showClockFormatDialog = true },
+          testTag = "settings_clock_format_row",
         )
 
         SettingsToggleRow(
@@ -540,8 +687,32 @@ fun SettingsScreen(
           testTag = "settings_weather_location_row",
         )
 
+        SettingsValueRow(
+          icon = Icons.Outlined.Thermostat,
+          title = "Temperature unit",
+          value = settings.temperatureUnit.label,
+          onClick = { showTempUnitDialog = true },
+          testTag = "settings_temperature_unit_row",
+        )
+
         SectionDivider()
         SectionHeader("HOME SCREEN & FOLDERS")
+
+        SettingsValueRow(
+          icon = Icons.Outlined.GridView,
+          title = "Home layout",
+          value = settings.appLayoutStyle.label,
+          onClick = { showAppLayoutDialog = true },
+          testTag = "settings_layout_row",
+        )
+
+        SettingsValueRow(
+          icon = Icons.Outlined.GridView,
+          title = "App drawer layout",
+          value = settings.drawerLayoutStyle.label,
+          onClick = { showDrawerLayoutDialog = true },
+          testTag = "settings_drawer_layout_row",
+        )
 
         SettingsValueRow(
           icon = Icons.Outlined.StarOutline,
@@ -590,24 +761,10 @@ fun SettingsScreen(
           value = if (uiState.hiddenApps.isEmpty()) "None" else "${uiState.hiddenApps.size} hidden",
           onClick = {
             if (settings.lockHiddenApps) {
-              val keyguardManager =
-                context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-              if (keyguardManager?.isDeviceSecure == true) {
-                @Suppress("DEPRECATION")
-                val authIntent =
-                  keyguardManager.createConfirmDeviceCredentialIntent(
-                    "Hidden apps",
-                    "Authenticate to view or unhide apps",
-                  )
-                if (authIntent != null) {
-                  runCatching { hiddenAppsAuthLauncher.launch(authIntent) }
-                    .onFailure { showHiddenAppsDialog = true }
-                } else {
-                  showHiddenAppsDialog = true
-                }
-              } else {
-                showHiddenAppsDialog = true
-              }
+              runBiometricOrCredentialAuth(
+                title = "Hidden apps",
+                subtitle = "Authenticate to view or unhide apps",
+              ) { showHiddenAppsDialog = true }
             } else {
               showHiddenAppsDialog = true
             }
@@ -619,7 +776,16 @@ fun SettingsScreen(
           icon = Icons.Outlined.Lock,
           title = "Lock hidden apps",
           checked = settings.lockHiddenApps,
-          onCheckedChange = onToggleLockHiddenApps,
+          onCheckedChange = { enableLock ->
+            if (!enableLock && settings.lockHiddenApps) {
+              runBiometricOrCredentialAuth(
+                title = "Disable hidden apps lock",
+                subtitle = "Authenticate to unlock hidden apps protection",
+              ) { onToggleLockHiddenApps(false) }
+            } else {
+              onToggleLockHiddenApps(enableLock)
+            }
+          },
           accentColor = accentColor,
           testTag = "lock_hidden_apps_switch",
         )
@@ -694,6 +860,209 @@ fun SettingsScreen(
           testTag = "settings_double_tap_row",
         )
 
+        SettingsToggleRow(
+          icon = Icons.Outlined.SwapHoriz,
+          title = "Swipe-right favorite shortcuts",
+          checked = settings.swipeAppShortcutsEnabled,
+          onCheckedChange = onToggleSwipeAppShortcuts,
+          accentColor = accentColor,
+          testTag = "swipe_shortcuts_switch",
+        )
+
+        Text(
+          text = "Note: Swipe-down to expand the system notification shade may be restricted by some OEMs on Android 12+.",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+          modifier = Modifier.padding(start = 42.dp, end = 4.dp, bottom = 6.dp),
+        )
+
+        SectionDivider()
+        SectionHeader("HOME MODES & WIND-DOWN")
+
+        SettingsValueRow(
+          icon = Icons.Outlined.Tune,
+          title = "Active Home mode",
+          value =
+            if (settings.autoSwitchHomeMode && settings.activeHomeMode == HomeMode.DEFAULT) {
+              "${uiState.effectiveHomeMode.label} (Auto)"
+            } else {
+              uiState.effectiveHomeMode.label
+            },
+          onClick = { showHomeModeDialog = true },
+          testTag = "settings_home_mode_row",
+        )
+
+        SettingsToggleRow(
+          icon = Icons.Outlined.Schedule,
+          title = "Auto-switch mode by schedule",
+          checked = settings.autoSwitchHomeMode,
+          onCheckedChange = onToggleAutoSwitchHomeMode,
+          accentColor = accentColor,
+          testTag = "auto_home_mode_switch",
+        )
+
+        if (uiState.effectiveHomeMode != HomeMode.DEFAULT) {
+          val modeKeyCount =
+            when (uiState.effectiveHomeMode) {
+              HomeMode.DEFAULT -> settings.favoriteComponentKeys.size
+              HomeMode.DEEP_WORK -> settings.workModeFavoriteKeys.size
+              HomeMode.CALM -> settings.calmModeFavoriteKeys.size
+              HomeMode.WEEKEND -> settings.weekendModeFavoriteKeys.size
+            }
+          SettingsValueRow(
+            icon = Icons.Outlined.StarOutline,
+            title = "${uiState.effectiveHomeMode.label} mode favorites",
+            value = if (modeKeyCount == 0) "Inherited" else "$modeKeyCount apps",
+            onClick = { customizingModeFavorites = uiState.effectiveHomeMode },
+            testTag = "settings_mode_favorites_row",
+          )
+        }
+
+        SettingsToggleRow(
+          icon = Icons.Outlined.NightsStay,
+          title = "Evening Wind-Down Sanctuary",
+          checked = settings.windDownEnabled,
+          onCheckedChange = onToggleWindDown,
+          accentColor = accentColor,
+          testTag = "wind_down_switch",
+        )
+
+        if (settings.windDownEnabled) {
+          SettingsValueRow(
+            icon = Icons.Outlined.Schedule,
+            title = "Wind-Down hours",
+            value =
+              "${FocusAndSearchUtils.formatMinutesOfDay(settings.windDownStartMinutes)}–${
+                FocusAndSearchUtils.formatMinutesOfDay(settings.windDownEndMinutes)
+              }",
+            onClick = { showWindDownHoursDialog = true },
+            testTag = "settings_wind_down_hours_row",
+          )
+        }
+
+        SettingsToggleRow(
+          icon = Icons.Outlined.MusicNote,
+          title = "Minimal Now-Playing strip",
+          checked = settings.nowPlayingEnabled,
+          onCheckedChange = onToggleNowPlaying,
+          accentColor = accentColor,
+          testTag = "now_playing_switch",
+        )
+
+        SettingsToggleRow(
+          icon = Icons.Outlined.NotificationsActive,
+          title = "Unread notification dots",
+          checked = settings.notificationBadgesEnabled,
+          onCheckedChange = { enable ->
+            onToggleNotificationBadges(enable)
+            if (enable && !hasNotificationListenerAccess(context)) {
+              showNotificationDisclosureDialog = true
+            }
+          },
+          accentColor = accentColor,
+          testTag = "notification_badges_switch",
+        )
+
+        if (settings.nowPlayingEnabled || settings.notificationBadgesEnabled) {
+          val mediaAccessGranted = remember(uiState) { hasNotificationListenerAccess(context) }
+          SettingsValueRow(
+            icon = Icons.Outlined.NotificationsActive,
+            title = "Media & notification access",
+            value = if (mediaAccessGranted) "Connected" else "Grant access",
+            onClick = {
+              if (mediaAccessGranted) {
+                openNotificationListenerSettings(context)
+              } else {
+                showNotificationDisclosureDialog = true
+              }
+            },
+            testTag = "settings_media_access_row",
+          )
+        }
+
+        SectionDivider()
+        SectionHeader("SENSORS & MOTION")
+
+        SettingsToggleRow(
+          icon = Icons.Outlined.ScreenLockRotation,
+          title = "Flip-to-Focus (face-down trigger)",
+          checked = settings.flipToFocusEnabled,
+          onCheckedChange = onToggleFlipToFocus,
+          accentColor = accentColor,
+          testTag = "flip_to_focus_switch",
+        )
+
+        SettingsToggleRow(
+          icon = Icons.Outlined.BrightnessHigh,
+          title = "Ambient light adaptive dim",
+          checked = settings.ambientLightAdaptiveEnabled,
+          onCheckedChange = onToggleAmbientLightAdaptive,
+          accentColor = accentColor,
+          testTag = "ambient_light_switch",
+        )
+
+        SettingsToggleRow(
+          icon = Icons.Outlined.Sensors,
+          title = "Tilt weather & glass shimmer",
+          checked = settings.weatherPhysicsShimmerEnabled,
+          onCheckedChange = onToggleWeatherPhysicsShimmer,
+          accentColor = accentColor,
+          testTag = "physics_shimmer_switch",
+        )
+
+        SettingsValueRow(
+          icon = Icons.Outlined.Vibration,
+          title = "Shake gesture",
+          value = settings.shakeGestureAction.label,
+          onClick = { showShakeActionDialog = true },
+          testTag = "settings_shake_action_row",
+        )
+
+        SettingsToggleRow(
+          icon = Icons.Outlined.DirectionsWalk,
+          title = "Daily step counter ring",
+          checked = settings.stepCounterEnabled,
+          onCheckedChange = { wantEnable ->
+            if (!wantEnable) {
+              onToggleStepCounter(false)
+            } else if (hasActivityRecognitionPermission(context) || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+              onToggleStepCounter(true)
+            } else {
+              stepPermissionLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
+            }
+          },
+          accentColor = accentColor,
+          testTag = "step_counter_switch",
+        )
+
+        if (settings.stepCounterEnabled) {
+          SettingsValueRow(
+            icon = Icons.Outlined.DirectionsWalk,
+            title = "Daily step goal",
+            value = "${settings.dailyStepGoal} steps",
+            onClick = { showStepGoalDialog = true },
+            testTag = "settings_step_goal_row",
+          )
+        }
+
+        SettingsToggleRow(
+          icon = Icons.Outlined.Explore,
+          title = "Compass & barometer telemetry",
+          checked = settings.compassBarometerEnabled,
+          onCheckedChange = onToggleCompassBarometer,
+          accentColor = accentColor,
+          testTag = "compass_barometer_switch",
+        )
+
+        SettingsToggleRow(
+          icon = Icons.Outlined.LockClock,
+          title = "Auto Desk Clock while charging",
+          checked = settings.deskClockModeEnabled,
+          onCheckedChange = onToggleDeskClockMode,
+          accentColor = accentColor,
+          testTag = "desk_clock_switch",
+        )
+
         SectionDivider()
         SectionHeader("FOCUS & MINDFULNESS")
 
@@ -738,6 +1107,15 @@ fun SettingsScreen(
           value = "${settings.focusTimerDurationMinutes} min",
           onClick = { showFocusTimerDialog = true },
           testTag = "settings_focus_timer_row",
+        )
+
+        SettingsToggleRow(
+          icon = Icons.Outlined.GraphicEq,
+          title = "Ambient focus chimes",
+          checked = settings.focusChimesEnabled,
+          onCheckedChange = onToggleFocusChimes,
+          accentColor = accentColor,
+          testTag = "focus_chimes_switch",
         )
 
         SettingsToggleRow(
@@ -836,19 +1214,36 @@ fun SettingsScreen(
         )
 
         SectionDivider()
+        SectionHeader("DATA & ABOUT VESPER")
 
         SettingsValueRow(
           icon = Icons.Outlined.Backup,
           title = "Backup & restore",
-          value = "JSON",
+          value = ".vesper.json",
           onClick = { showBackupDialog = true },
           testTag = "settings_backup_row",
         )
 
         SettingsValueRow(
+          icon = Icons.Outlined.VerifiedUser,
+          title = "Privacy & permissions",
+          value = "On-device",
+          onClick = { showPrivacyDialog = true },
+          testTag = "settings_privacy_row",
+        )
+
+        SettingsValueRow(
+          icon = Icons.Outlined.Description,
+          title = "Open-source licenses",
+          value = null,
+          onClick = { showLicensesDialog = true },
+          testTag = "settings_licenses_row",
+        )
+
+        SettingsValueRow(
           icon = Icons.Outlined.Info,
           title = "About launcher",
-          value = null,
+          value = com.example.BuildConfig.VERSION_NAME,
           onClick = { showAboutDialog = true },
           testTag = "settings_about_row",
         )
@@ -886,6 +1281,34 @@ fun SettingsScreen(
     )
   }
 
+  if (showAppLayoutDialog) {
+    RadioOptionDialog(
+      title = "Home layout",
+      options = AppLayoutStyle.entries,
+      selected = settings.appLayoutStyle,
+      labelFor = { it.label },
+      onSelect = {
+        onSelectAppLayoutStyle(it)
+        showAppLayoutDialog = false
+      },
+      onDismiss = { showAppLayoutDialog = false },
+    )
+  }
+
+  if (showDrawerLayoutDialog) {
+    RadioOptionDialog(
+      title = "App drawer layout",
+      options = AppLayoutStyle.entries,
+      selected = settings.drawerLayoutStyle,
+      labelFor = { it.label },
+      onSelect = {
+        onSelectDrawerLayoutStyle(it)
+        showDrawerLayoutDialog = false
+      },
+      onDismiss = { showDrawerLayoutDialog = false },
+    )
+  }
+
   if (showClockStyleDialog) {
     RadioOptionDialog(
       title = "Clock style",
@@ -898,6 +1321,68 @@ fun SettingsScreen(
       },
       onDismiss = { showClockStyleDialog = false },
     )
+  }
+
+  if (showClockFormatDialog) {
+    RadioOptionDialog(
+      title = "Clock format",
+      options = ClockFormatPreference.entries,
+      selected = settings.clockFormat,
+      labelFor = { it.label },
+      onSelect = {
+        onSelectClockFormat(it)
+        showClockFormatDialog = false
+      },
+      onDismiss = { showClockFormatDialog = false },
+    )
+  }
+
+  if (showTempUnitDialog) {
+    RadioOptionDialog(
+      title = "Temperature unit",
+      options = TemperatureUnit.entries,
+      selected = settings.temperatureUnit,
+      labelFor = { it.label },
+      onSelect = {
+        onSelectTemperatureUnit(it)
+        showTempUnitDialog = false
+      },
+      onDismiss = { showTempUnitDialog = false },
+    )
+  }
+
+  if (showIconPackDialog) {
+    IconPackPickerDialog(
+      availablePacks = uiState.availableIconPacks,
+      selectedPackage = settings.selectedIconPackPackage,
+      onSelectPack = { pkg ->
+        onSelectIconPack(pkg)
+        scope.launch {
+          snackbarHostState.showSnackbar(
+            if (pkg.isNullOrBlank()) "Switched to Vesper Adaptive icons" else "Applying icon pack..."
+          )
+        }
+      },
+      onDismiss = { showIconPackDialog = false },
+    )
+  }
+
+  if (showNotificationDisclosureDialog) {
+    NotificationAccessDisclosureDialog(
+      onDismiss = { showNotificationDisclosureDialog = false },
+      onProceedToSystemSettings = {
+        showNotificationDisclosureDialog = false
+        openNotificationListenerSettings(context)
+      },
+    )
+  }
+
+  if (showPrivacyDialog) {
+    AboutPrivacyDialog(onDismiss = { showPrivacyDialog = false })
+  }
+
+  if (showLicensesDialog) {
+    OpenSourceLicensesDialog(onDismiss = { showLicensesDialog = false })
   }
 
   if (showWallpaperOptionsDialog) {
@@ -1049,6 +1534,93 @@ fun SettingsScreen(
         gestureDialogTarget = null
       },
       onDismiss = { gestureDialogTarget = null },
+    )
+  }
+
+  if (showShakeActionDialog) {
+    RadioOptionDialog(
+      title = "Shake gesture action",
+      options = ShakeGestureAction.entries,
+      selected = settings.shakeGestureAction,
+      labelFor = { it.label },
+      onSelect = { action ->
+        onSelectShakeGestureAction(action)
+        showShakeActionDialog = false
+      },
+      onDismiss = { showShakeActionDialog = false },
+    )
+  }
+
+  if (showStepGoalDialog) {
+    RadioOptionDialog(
+      title = "Daily step goal",
+      options = listOf(5_000, 8_000, 10_000, 12_000),
+      selected = settings.dailyStepGoal,
+      labelFor = { "$it steps" },
+      onSelect = { goal ->
+        onSelectDailyStepGoal(goal)
+        showStepGoalDialog = false
+      },
+      onDismiss = { showStepGoalDialog = false },
+    )
+  }
+
+  if (showHomeModeDialog) {
+    HomeModePickerDialog(
+      effectiveMode = uiState.effectiveHomeMode,
+      manualMode = settings.activeHomeMode,
+      autoSwitchEnabled = settings.autoSwitchHomeMode,
+      onSelectMode = onSelectHomeMode,
+      onToggleAutoSwitch = onToggleAutoSwitchHomeMode,
+      onCustomizeModeFavorites = { mode -> customizingModeFavorites = mode },
+      onDismiss = { showHomeModeDialog = false },
+    )
+  }
+
+  val modeForFavorites = customizingModeFavorites
+  if (modeForFavorites != null) {
+    val visibleByKey = remember(uiState.allVisibleApps) { uiState.allVisibleApps.associateBy { it.componentKey } }
+    val modeKeys =
+      when (modeForFavorites) {
+        HomeMode.DEFAULT -> settings.favoriteComponentKeys
+        HomeMode.DEEP_WORK -> settings.workModeFavoriteKeys
+        HomeMode.CALM -> settings.calmModeFavoriteKeys
+        HomeMode.WEEKEND -> settings.weekendModeFavoriteKeys
+      }
+    FavoriteAppsPickerDialog(
+      allApps = uiState.allVisibleApps,
+      currentFavorites = modeKeys.mapNotNull { visibleByKey[it] },
+      title = "${modeForFavorites.label} mode favorites",
+      subtitle = "Leave empty to inherit your regular Home favorites.",
+      onSave = { selected ->
+        onSaveModeFavorites(modeForFavorites, selected)
+        customizingModeFavorites = null
+      },
+      onDismiss = { customizingModeFavorites = null },
+    )
+  }
+
+  if (showWindDownHoursDialog) {
+    val presets =
+      listOf(
+        21 * 60 to 6 * 60,
+        22 * 60 to 6 * 60,
+        22 * 60 + 30 to 7 * 60,
+        23 * 60 to 7 * 60,
+      )
+    val currentPair = settings.windDownStartMinutes to settings.windDownEndMinutes
+    RadioOptionDialog(
+      title = "Evening Wind-Down hours",
+      options = presets,
+      selected = if (currentPair in presets) currentPair else presets[1],
+      labelFor = { (startMin, endMin) ->
+        "${FocusAndSearchUtils.formatMinutesOfDay(startMin)} – ${FocusAndSearchUtils.formatMinutesOfDay(endMin)}"
+      },
+      onSelect = { (startMin, endMin) ->
+        onSaveWindDownSchedule(startMin, endMin)
+        showWindDownHoursDialog = false
+      },
+      onDismiss = { showWindDownHoursDialog = false },
     )
   }
 

@@ -4,7 +4,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.LauncherApps
 import android.os.Bundle
+import android.os.UserHandle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -114,6 +116,7 @@ private fun LauncherAppRoot(
   var destination by rememberSaveable { mutableStateOf(LauncherDestination.HOME) }
   var drawerFocusSearch by rememberSaveable { mutableStateOf(false) }
   var drawerInitialLetter by rememberSaveable { mutableStateOf<Char?>(null) }
+  var settingsTargetSection by rememberSaveable { mutableStateOf<String?>(null) }
 
   // Consume Back on the Home screen so the root launcher Activity never finishes and relaunches.
   BackHandler(enabled = destination == LauncherDestination.HOME) {
@@ -160,7 +163,62 @@ private fun LauncherAppRoot(
       filter,
       ContextCompat.RECEIVER_EXPORTED,
     )
-    onDispose { runCatching { context.unregisterReceiver(receiver) } }
+
+    val launcherApps =
+      runCatching { context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps }
+        .getOrNull()
+    val launcherAppsCallback =
+      object : LauncherApps.Callback() {
+        override fun onPackageRemoved(packageName: String?, user: UserHandle?) {
+          viewModel.refreshInstalledApps()
+        }
+
+        override fun onPackageAdded(packageName: String?, user: UserHandle?) {
+          viewModel.refreshInstalledApps()
+        }
+
+        override fun onPackageChanged(packageName: String?, user: UserHandle?) {
+          viewModel.refreshInstalledApps()
+        }
+
+        override fun onPackagesAvailable(
+          packageNames: Array<out String>?,
+          user: UserHandle?,
+          replacing: Boolean,
+        ) {
+          viewModel.refreshInstalledApps()
+        }
+
+        override fun onPackagesUnavailable(
+          packageNames: Array<out String>?,
+          user: UserHandle?,
+          replacing: Boolean,
+        ) {
+          viewModel.refreshInstalledApps()
+        }
+
+        override fun onPackagesSuspended(packageNames: Array<out String>?, user: UserHandle?) {
+          viewModel.refreshInstalledApps()
+        }
+
+        override fun onPackagesUnsuspended(packageNames: Array<out String>?, user: UserHandle?) {
+          viewModel.refreshInstalledApps()
+        }
+
+        override fun onShortcutsChanged(
+          packageName: String,
+          shortcuts: MutableList<android.content.pm.ShortcutInfo>,
+          user: UserHandle,
+        ) {
+          viewModel.refreshInstalledApps()
+        }
+      }
+    runCatching { launcherApps?.registerCallback(launcherAppsCallback) }
+
+    onDispose {
+      runCatching { context.unregisterReceiver(receiver) }
+      runCatching { launcherApps?.unregisterCallback(launcherAppsCallback) }
+    }
   }
 
   fun performGestureAction(action: HomeGestureAction) {
@@ -174,7 +232,7 @@ private fun LauncherAppRoot(
         destination = LauncherDestination.ALL_APPS
       }
       HomeGestureAction.OPEN_DRAWER -> {
-        drawerFocusSearch = false
+        drawerFocusSearch = true
         drawerInitialLetter = null
         destination = LauncherDestination.ALL_APPS
       }
@@ -183,11 +241,13 @@ private fun LauncherAppRoot(
     }
   }
 
+  val effectiveAccent = uiState.effectiveHomeMode.accentOverride ?: uiState.settings.accent
   NeonSunsetTheme(
-    accentOption = uiState.settings.accent,
+    accentOption = effectiveAccent,
     themeMode = uiState.settings.themeMode,
     iconShape = uiState.settings.iconShape,
     respectIndividualIconShapes = uiState.settings.respectIndividualIconShapes,
+    windDownActive = uiState.isWindDownActive,
   ) {
     val isDark = LocalLauncherIsDark.current
     LaunchedEffect(isDark) { onSystemBarThemeChange(isDark) }
@@ -216,7 +276,10 @@ private fun LauncherAppRoot(
               drawerInitialLetter = jumpLetter
               destination = LauncherDestination.ALL_APPS
             },
-            onOpenSettings = { destination = LauncherDestination.SETTINGS },
+            onOpenSettings = {
+              settingsTargetSection = null
+              destination = LauncherDestination.SETTINGS
+            },
             onClockClick = viewModel::openClockApp,
             onRefreshWeather = viewModel::refreshWeather,
             onSearchWeatherCities = viewModel::searchWeatherCities,
@@ -242,6 +305,24 @@ private fun LauncherAppRoot(
             isDrawerOpen = destination == LauncherDestination.ALL_APPS,
             homeIntentTrigger = homeIntentTrigger,
             onUseDeviceLocation = viewModel::detectAndUseDeviceLocation,
+            onSaveStickyNote = viewModel::saveStickyNote,
+            onDeleteStickyNote = viewModel::deleteStickyNote,
+            onTogglePinStickyNote = viewModel::togglePinStickyNote,
+            onAddDailyTask = viewModel::addDailyTask,
+            onToggleDailyTask = viewModel::toggleDailyTask,
+            onDeleteDailyTask = viewModel::deleteDailyTask,
+            onClearCompletedTasks = viewModel::clearCompletedDailyTasks,
+            onOpenWifiPanel = viewModel::openSystemWifiPanel,
+            onFlipToFocusChanged = viewModel::onFlipToFocusChanged,
+            onRawStepSample = viewModel::onRawStepSample,
+            onBarometerPressureSample = viewModel::onBarometerPressureSample,
+            onLaunchAppWithTimedFocus = { app -> viewModel.launchAppWithTimedFocus(app, 5) },
+            onSelectHomeMode = viewModel::setActiveHomeMode,
+            onToggleAutoSwitchHomeMode = viewModel::setAutoSwitchHomeMode,
+            onSaveTomorrowPriority = viewModel::setTomorrowPriority,
+            onSaveModeFavorites = viewModel::setModeFavorites,
+            onAddPinnedWidget = viewModel::addPinnedWidgetId,
+            onRemovePinnedWidget = viewModel::removePinnedWidgetId,
           )
 
           AppDrawer(
@@ -301,6 +382,21 @@ private fun LauncherAppRoot(
             onSelectProfileFilter = viewModel::setDrawerProfileFilter,
             onUninstallApp = viewModel::requestUninstallApp,
             onOpenStorePage = viewModel::openAppStorePage,
+            onSelectDrawerLayoutStyle = viewModel::setDrawerLayoutStyle,
+            onOpenSettingsSection = { sectionKey ->
+              drawerFocusSearch = false
+              drawerInitialLetter = null
+              viewModel.onSearchQueryChange("")
+              settingsTargetSection = sectionKey
+              destination = LauncherDestination.SETTINGS
+            },
+            onLaunchAppWithTimedFocus = { app ->
+              viewModel.launchAppWithTimedFocus(app, 5)
+              destination = LauncherDestination.HOME
+              drawerFocusSearch = false
+              drawerInitialLetter = null
+              viewModel.onSearchQueryChange("")
+            },
           )
         }
         LauncherDestination.SETTINGS -> {
@@ -323,7 +419,10 @@ private fun LauncherAppRoot(
           }
           SettingsScreen(
             uiState = uiState,
-            onBack = { destination = LauncherDestination.HOME },
+            onBack = {
+              settingsTargetSection = null
+              destination = LauncherDestination.HOME
+            },
             onSelectThemeMode = viewModel::setThemeMode,
             onSelectAccent = viewModel::setAccent,
             onSelectIconShape = viewModel::setIconShape,
@@ -379,6 +478,29 @@ private fun LauncherAppRoot(
             onToggleRespectIndividualShapes = viewModel::setRespectIndividualIconShapes,
             onToggleUseDeviceLocation = viewModel::setUseDeviceLocation,
             onUseDeviceLocation = viewModel::detectAndUseDeviceLocation,
+            onSelectAppLayoutStyle = viewModel::setAppLayoutStyle,
+            onSelectDrawerLayoutStyle = viewModel::setDrawerLayoutStyle,
+            onToggleFlipToFocus = viewModel::setFlipToFocusEnabled,
+            onToggleAmbientLightAdaptive = viewModel::setAmbientLightAdaptiveEnabled,
+            onToggleWeatherPhysicsShimmer = viewModel::setWeatherPhysicsShimmerEnabled,
+            onSelectShakeGestureAction = viewModel::setShakeGestureAction,
+            onToggleStepCounter = viewModel::setStepCounterEnabled,
+            onSelectDailyStepGoal = viewModel::setDailyStepGoal,
+            onToggleCompassBarometer = viewModel::setCompassBarometerEnabled,
+            onToggleDeskClockMode = viewModel::setDeskClockModeEnabled,
+            onSelectHomeMode = viewModel::setActiveHomeMode,
+            onToggleAutoSwitchHomeMode = viewModel::setAutoSwitchHomeMode,
+            onSaveModeFavorites = viewModel::setModeFavorites,
+            onToggleWindDown = viewModel::setWindDownEnabled,
+            onSaveWindDownSchedule = viewModel::setWindDownSchedule,
+            onToggleNowPlaying = viewModel::setNowPlayingEnabled,
+            onToggleFocusChimes = viewModel::setFocusChimesEnabled,
+            onToggleSwipeAppShortcuts = viewModel::setSwipeAppShortcutsEnabled,
+            onSelectClockFormat = viewModel::setClockFormat,
+            onSelectTemperatureUnit = viewModel::setTemperatureUnit,
+            onToggleNotificationBadges = viewModel::setNotificationBadgesEnabled,
+            onSelectIconPack = viewModel::setSelectedIconPackPackage,
+            initialSectionKey = settingsTargetSection,
           )
         }
       }

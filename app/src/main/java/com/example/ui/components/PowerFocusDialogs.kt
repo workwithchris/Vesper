@@ -717,14 +717,64 @@ fun BackupRestoreDialog(
   val scope = rememberCoroutineScope()
   var jsonInput by remember(exportedJson) { mutableStateOf(exportedJson) }
   var copiedFeedback by remember { mutableStateOf(false) }
+  var fileFeedback by remember { mutableStateOf<String?>(null) }
   var errorMessage by remember { mutableStateOf<String?>(null) }
+
+  val exportFileLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+      if (uri != null) {
+        scope.launch {
+          val ok =
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+              runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { stream ->
+                  stream.write(exportedJson.toByteArray(Charsets.UTF_8))
+                } != null
+              }.getOrDefault(false)
+            }
+          if (ok) {
+            errorMessage = null
+            fileFeedback = "Saved .vesper.json backup file"
+          } else {
+            errorMessage = "Could not write backup file."
+          }
+        }
+      }
+    }
+
+  val importFileLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+      if (uri != null) {
+        scope.launch {
+          val loaded =
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+              runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                  it.readText()
+                }
+              }.getOrNull()
+            }
+          if (loaded.isNullOrBlank()) {
+            errorMessage = "Selected file is empty or unreadable."
+          } else {
+            jsonInput = loaded
+            val restored = onImportJson(loaded)
+            if (restored) {
+              onRestoreSuccess()
+            } else {
+              errorMessage = "Selected file is not a valid Vesper backup JSON."
+            }
+          }
+        }
+      }
+    }
 
   Dialog(onDismissRequest = onDismiss) {
     Surface(
       shape = RoundedCornerShape(12.dp),
       color = MaterialTheme.colorScheme.surface,
       border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-      modifier = Modifier.fillMaxWidth().heightIn(max = 580.dp).testTag("backup_restore_dialog"),
+      modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp).testTag("backup_restore_dialog"),
     ) {
       Column(modifier = Modifier.padding(18.dp)) {
         Text(
@@ -734,11 +784,37 @@ fun BackupRestoreDialog(
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-          text = "Copy or share your configuration JSON, or paste a saved backup below.",
+          text = "Save or restore a .vesper.json file, or copy/paste your configuration JSON below.",
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          OutlinedButton(
+            onClick = {
+              launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+              exportFileLauncher.launch("vesper-backup.vesper.json")
+            },
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.weight(1f).testTag("export_backup_file_button"),
+          ) {
+            Text("Save file", maxLines = 1)
+          }
+          OutlinedButton(
+            onClick = {
+              launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+              importFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+            },
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.weight(1f).testTag("import_backup_file_button"),
+          ) {
+            Text("Import file", maxLines = 1)
+          }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -776,6 +852,14 @@ fun BackupRestoreDialog(
             Spacer(modifier = Modifier.width(6.dp))
             Text("Share")
           }
+        }
+        if (fileFeedback != null) {
+          Spacer(modifier = Modifier.height(6.dp))
+          Text(
+            text = fileFeedback ?: "",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+          )
         }
         Spacer(modifier = Modifier.height(10.dp))
         OutlinedTextField(

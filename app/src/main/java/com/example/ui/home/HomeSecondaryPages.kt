@@ -1,9 +1,20 @@
 package com.example.ui.home
 
+import android.app.Activity
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,17 +33,30 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Air
+import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FlashlightOff
+import androidx.compose.material.icons.outlined.FlashlightOn
+import androidx.compose.material.icons.outlined.LockClock
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SelfImprovement
+import androidx.compose.material.icons.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material.icons.outlined.Thermostat
+import androidx.compose.material.icons.outlined.Widgets
+import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -43,9 +67,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,14 +88,20 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AppInfo
+import com.example.model.DailyTaskItem
+import com.example.model.HomeMode
 import com.example.model.LauncherUiState
+import com.example.model.StickyNoteItem
 import com.example.model.WeatherEffectType
+import com.example.sensors.CompassBarometerSnapshot
 import com.example.ui.components.FramedAppIcon
 import com.example.ui.theme.GeistMonoNumericStyle
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -75,7 +109,11 @@ import com.example.ui.theme.LocalLauncherIsDark
 import com.example.ui.theme.PlusJakartaSansFamily
 import com.example.util.LauncherHapticEvent
 import com.example.util.LauncherHaptics
+import com.example.widgets.PinnedAndroidWidgetCard
+import com.example.widgets.rememberAppWidgetHostManager
 import kotlinx.coroutines.delay
+
+private val LocalTiltSpecular = compositionLocalOf { Offset.Zero }
 
 @Composable
 internal fun HomeFocusDailyPage(
@@ -84,10 +122,25 @@ internal fun HomeFocusDailyPage(
   launcherHaptics: LauncherHaptics,
   onOpenIntentionDialog: () -> Unit,
   onOpenScratchpadDialog: () -> Unit,
+  onAddStickyNote: () -> Unit,
+  onEditStickyNote: (StickyNoteItem) -> Unit,
+  onTogglePinStickyNote: (String) -> Unit,
+  onOpenAddTaskDialog: () -> Unit,
+  onToggleDailyTask: (String) -> Unit,
+  onDeleteDailyTask: (String) -> Unit,
+  onClearCompletedTasks: () -> Unit,
   onStartFocusTimer: (Int) -> Unit,
   onStopFocusTimer: () -> Unit,
   onToggleFocusMode: () -> Unit,
   onLaunchApp: (AppInfo) -> Unit,
+  tiltX: Float = 0f,
+  tiltY: Float = 0f,
+  hasStepPermission: Boolean = false,
+  hasStepSensor: Boolean = false,
+  onRequestStepPermission: () -> Unit = {},
+  onSelectHomeMode: (HomeMode) -> Unit = {},
+  onToggleAutoSwitchHomeMode: (Boolean) -> Unit = {},
+  onOpenBoxBreathing: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val totalLaunches =
@@ -112,6 +165,7 @@ internal fun HomeFocusDailyPage(
     liveNowMillis = System.currentTimeMillis()
   }
 
+  CompositionLocalProvider(LocalTiltSpecular provides Offset(tiltX, tiltY)) {
   Column(
     modifier =
       modifier
@@ -125,8 +179,24 @@ internal fun HomeFocusDailyPage(
       badgeActive = uiState.isFocusModeActive,
     )
 
-    // 1. Daily Intention Anchor Card
-    val hasIntention = uiState.settings.dailyIntention.isNotBlank()
+    if (uiState.settings.stepCounterEnabled) {
+      DailyStepRingCard(
+        stepsToday = uiState.todayStepsCount,
+        stepGoal = uiState.settings.dailyStepGoal,
+        hasPermission = hasStepPermission,
+        hasHardwareSensor = hasStepSensor,
+        launcherHaptics = launcherHaptics,
+        onRequestPermission = onRequestStepPermission,
+        tiltX = tiltX,
+        tiltY = tiltY,
+      )
+    }
+
+    // 1. Daily Intention / Evening Wind-Down Tomorrow's #1 Priority Card
+    val isWindDown = uiState.isWindDownActive
+    val anchorText =
+      if (isWindDown) uiState.settings.tomorrowPriority else uiState.settings.dailyIntention
+    val hasIntention = anchorText.isNotBlank()
     BentoGlassCard(
       onClick = {
         launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
@@ -148,7 +218,7 @@ internal fun HomeFocusDailyPage(
             modifier = Modifier.size(16.dp),
           )
           Text(
-            text = "TODAY'S ANCHOR",
+            text = if (isWindDown) "TOMORROW'S #1 PRIORITY" else "TODAY'S ANCHOR",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -181,8 +251,11 @@ internal fun HomeFocusDailyPage(
         Spacer(modifier = Modifier.width(12.dp))
         Text(
           text =
-            if (hasIntention) uiState.settings.dailyIntention
-            else "Tap to anchor one quiet priority for today",
+            when {
+              hasIntention -> anchorText
+              isWindDown -> "Tap to capture one quiet priority for tomorrow"
+              else -> "Tap to anchor one quiet priority for today"
+            },
           style =
             MaterialTheme.typography.titleMedium.copy(
               fontFamily = PlusJakartaSansFamily,
@@ -198,6 +271,37 @@ internal fun HomeFocusDailyPage(
         )
       }
     }
+
+    // 1a. Contextual Home Modes Quick Switcher
+    HomeModeRowCard(
+      effectiveMode = uiState.effectiveHomeMode,
+      manualMode = uiState.settings.activeHomeMode,
+      autoSwitchEnabled = uiState.settings.autoSwitchHomeMode,
+      onSelectMode = { mode ->
+        launcherHaptics.trigger(LauncherHapticEvent.CONFIRM_ACTION)
+        onSelectHomeMode(mode)
+      },
+      onToggleAutoSwitch = onToggleAutoSwitchHomeMode,
+    )
+
+    // 1b. Color-Coded Sticky Notes Pinboard
+    StickyNotesPinboardCard(
+      notes = uiState.settings.stickyNotes,
+      launcherHaptics = launcherHaptics,
+      onAddNote = onAddStickyNote,
+      onEditNote = onEditStickyNote,
+      onTogglePin = onTogglePinStickyNote,
+    )
+
+    // 1c. Daily Micro-Checklist Card
+    DailyChecklistCard(
+      tasks = uiState.settings.dailyTasks,
+      launcherHaptics = launcherHaptics,
+      onAddTask = onOpenAddTaskDialog,
+      onToggleTask = onToggleDailyTask,
+      onDeleteTask = onDeleteDailyTask,
+      onClearDone = onClearCompletedTasks,
+    )
 
     // 2. Focus Session Studio Card with Live Dial Ring
     BentoGlassCard(
@@ -273,6 +377,31 @@ internal fun HomeFocusDailyPage(
         onToggleFocusMode = onToggleFocusMode,
         tagPrefix = "page1",
       )
+
+      Spacer(modifier = Modifier.height(8.dp))
+      OutlinedButton(
+        onClick = {
+          launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+          onOpenBoxBreathing()
+        },
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("page1_breathe_button"),
+      ) {
+        Icon(
+          imageVector = Icons.Outlined.Air,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(16.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+          text = "Guided 4·4·4·4 Breathing",
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.primary,
+        )
+      }
     }
 
     // 3. Notebook-Ruled Quick Scratchpad Card
@@ -440,6 +569,7 @@ internal fun HomeFocusDailyPage(
       }
     }
   }
+  }
 }
 
 @Composable
@@ -453,9 +583,112 @@ internal fun HomeAtmosSpacesPage(
   onAutoCategorizeFolders: () -> Unit,
   onLaunchApp: (AppInfo) -> Unit,
   onOpenDrawer: (Boolean, Char?) -> Unit,
+  onOpenQuickCalc: () -> Unit,
+  onOpenClockAlarms: () -> Unit,
+  onOpenWifiPanel: () -> Unit,
+  tiltX: Float = 0f,
+  tiltY: Float = 0f,
+  compassBarometerSnapshot: CompassBarometerSnapshot = CompassBarometerSnapshot(),
+  onOpenDeskClock: () -> Unit = {},
+  onAddPinnedWidget: (Int) -> Unit = {},
+  onRemovePinnedWidget: (Int) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val weather = uiState.weather
+  val tempUnit = uiState.settings.temperatureUnit
+  val widgetHostManager = rememberAppWidgetHostManager()
+  var pendingWidgetId by remember { mutableStateOf<Int?>(null) }
+
+  val widgetConfigureLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+      val widgetId = pendingWidgetId ?: return@rememberLauncherForActivityResult
+      pendingWidgetId = null
+      if (result.resultCode == Activity.RESULT_OK) {
+        onAddPinnedWidget(widgetId)
+      } else {
+        widgetHostManager.deleteId(widgetId)
+      }
+    }
+
+  val widgetBindLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+      val widgetId = pendingWidgetId ?: return@rememberLauncherForActivityResult
+      if (result.resultCode == Activity.RESULT_OK) {
+        val info = widgetHostManager.getProviderInfo(widgetId)
+        val configureComponent = info?.configure
+        if (configureComponent != null) {
+          val cfgIntent =
+            Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).apply {
+              component = configureComponent
+              putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+            }
+          runCatching { widgetConfigureLauncher.launch(cfgIntent) }.onFailure {
+            pendingWidgetId = null
+            onAddPinnedWidget(widgetId)
+          }
+        } else {
+          pendingWidgetId = null
+          onAddPinnedWidget(widgetId)
+        }
+      } else {
+        pendingWidgetId = null
+        widgetHostManager.deleteId(widgetId)
+      }
+    }
+
+  val widgetPickLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+      val widgetId =
+        result.data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+          ?: pendingWidgetId
+          ?: AppWidgetManager.INVALID_APPWIDGET_ID
+      if (result.resultCode != Activity.RESULT_OK || widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+        pendingWidgetId?.let { widgetHostManager.deleteId(it) }
+        pendingWidgetId = null
+        return@rememberLauncherForActivityResult
+      }
+      val info = widgetHostManager.getProviderInfo(widgetId)
+      if (info == null) {
+        val provider =
+          result.data?.getParcelableExtra<ComponentName>(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER)
+        if (provider != null) {
+          val bound =
+            runCatching { widgetHostManager.appWidgetManager.bindAppWidgetIdIfAllowed(widgetId, provider) }
+              .getOrDefault(false)
+          if (!bound) {
+            pendingWidgetId = widgetId
+            val bindIntent =
+              Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).apply {
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, provider)
+              }
+            runCatching { widgetBindLauncher.launch(bindIntent) }.onFailure {
+              pendingWidgetId = null
+              widgetHostManager.deleteId(widgetId)
+            }
+            return@rememberLauncherForActivityResult
+          }
+        }
+      }
+      val resolvedInfo = widgetHostManager.getProviderInfo(widgetId)
+      val configureComponent = resolvedInfo?.configure
+      if (configureComponent != null) {
+        pendingWidgetId = widgetId
+        val cfgIntent =
+          Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).apply {
+            component = configureComponent
+            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+          }
+        runCatching { widgetConfigureLauncher.launch(cfgIntent) }.onFailure {
+          pendingWidgetId = null
+          onAddPinnedWidget(widgetId)
+        }
+      } else {
+        pendingWidgetId = null
+        onAddPinnedWidget(widgetId)
+      }
+    }
+
   val frequentApps =
     remember(uiState.allVisibleApps) {
       uiState.allVisibleApps.sortedByDescending { it.dailyLaunchCount }.take(4)
@@ -470,6 +703,7 @@ internal fun HomeAtmosSpacesPage(
       else -> Color(0xFFFFB26B)
     }
 
+  CompositionLocalProvider(LocalTiltSpecular provides Offset(tiltX, tiltY)) {
   Column(
     modifier =
       modifier
@@ -535,7 +769,7 @@ internal fun HomeAtmosSpacesPage(
           ) {
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
               Text(
-                text = "${weather.temperatureCelsius}°",
+                text = tempUnit.formatShort(weather.temperatureCelsius),
                 style =
                   MaterialTheme.typography.displayMedium.copy(
                     fontFamily = JetBrainsMonoFamily,
@@ -566,6 +800,21 @@ internal fun HomeAtmosSpacesPage(
                   style = MaterialTheme.typography.bodyMedium,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (weather.updatedAtMillis > 0L) {
+                  val minsAgo = ((currentTimeMillis - weather.updatedAtMillis) / 60_000L).coerceAtLeast(0L)
+                  val updatedLabel =
+                    when {
+                      minsAgo < 1L -> "Updated just now"
+                      minsAgo < 60L -> "Updated ${minsAgo}m ago"
+                      else -> "Updated ${minsAgo / 60L}h ago"
+                    }
+                  Text(
+                    text = updatedLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                    modifier = Modifier.testTag("page2_weather_updated_label"),
+                  )
+                }
               }
             }
 
@@ -601,7 +850,7 @@ internal fun HomeAtmosSpacesPage(
             WeatherTelemetryChip(
               icon = Icons.Outlined.Thermostat,
               label = "FEELS",
-              value = "${weather.apparentTemperatureCelsius}°C",
+              value = tempUnit.formatWithUnit(weather.apparentTemperatureCelsius),
               accent = atmosOrbColor,
               modifier = Modifier.weight(1f),
             )
@@ -619,6 +868,56 @@ internal fun HomeAtmosSpacesPage(
               accent = atmosOrbColor,
               modifier = Modifier.weight(1f),
             )
+          }
+
+          if (weather.dailyForecast.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+              modifier = Modifier.fillMaxWidth().testTag("page2_weather_forecast_row"),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              weather.dailyForecast.take(3).forEach { day ->
+                Surface(
+                  shape = RoundedCornerShape(10.dp),
+                  color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                  border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                  modifier = Modifier.weight(1f),
+                ) {
+                  Column(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                  ) {
+                    Text(
+                      text = day.dayLabel,
+                      style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      maxLines = 1,
+                    )
+                    Text(
+                      text = "${tempUnit.formatShort(day.maxTempCelsius)} / ${tempUnit.formatShort(day.minTempCelsius)}",
+                      style = GeistMonoNumericStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                      color = MaterialTheme.colorScheme.onBackground,
+                      maxLines = 1,
+                    )
+                    val dayCondition =
+                      when (day.effectType) {
+                        WeatherEffectType.THUNDERSTORM -> "Storm"
+                        WeatherEffectType.RAIN -> "Rain"
+                        WeatherEffectType.CLOUDY -> "Cloudy"
+                        WeatherEffectType.HEAT_HAZE -> "Warm"
+                        WeatherEffectType.CLEAR_BREEZE -> "Clear"
+                      }
+                    Text(
+                      text = dayCondition,
+                      style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                      color = atmosOrbColor,
+                      maxLines = 1,
+                    )
+                  }
+                }
+              }
+            }
           }
 
           Spacer(modifier = Modifier.height(12.dp))
@@ -647,6 +946,16 @@ internal fun HomeAtmosSpacesPage(
           }
         }
       }
+    }
+
+    // 1b. Live Offline Compass & Barometer Strip
+    if (uiState.settings.compassBarometerEnabled) {
+      CompassBarometerStrip(
+        snapshot = compassBarometerSnapshot,
+        barometerTrend = uiState.barometerTrend,
+        tiltX = tiltX,
+        tiltY = tiltY,
+      )
     }
 
     // 2. Next Calendar Event Timeline Card
@@ -712,6 +1021,15 @@ internal fun HomeAtmosSpacesPage(
         }
       }
     }
+
+    // 2b. Quick Launcher Utilities Deck (Torch, Calc, Timers, Wi-Fi, Desk Clock)
+    QuickUtilitiesDeckCard(
+      launcherHaptics = launcherHaptics,
+      onOpenQuickCalc = onOpenQuickCalc,
+      onOpenClockAlarms = onOpenClockAlarms,
+      onOpenWifiPanel = onOpenWifiPanel,
+      onOpenDeskClock = onOpenDeskClock,
+    )
 
     // 3. Smart Spaces 2x2 Bento Quick-Launch Card
     BentoGlassCard(modifier = Modifier.testTag("page2_spaces_card")) {
@@ -810,7 +1128,7 @@ internal fun HomeAtmosSpacesPage(
       Surface(
         onClick = {
           launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
-          onOpenDrawer(false, null)
+          onOpenDrawer(true, null)
         },
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -834,6 +1152,599 @@ internal fun HomeAtmosSpacesPage(
             modifier = Modifier.size(16.dp),
           )
         }
+      }
+    }
+
+    // 4. Native Android App Widgets Host Card
+    BentoGlassCard(modifier = Modifier.testTag("page2_widgets_card")) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Icon(
+            imageVector = Icons.Outlined.Widgets,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(16.dp),
+          )
+          Text(
+            text = "ANDROID WIDGETS",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          if (uiState.settings.pinnedWidgetIds.isNotEmpty()) {
+            BentoPillBadge(text = "${uiState.settings.pinnedWidgetIds.size}", highlighted = false)
+          }
+        }
+
+        OutlinedButton(
+          onClick = {
+            launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+            runCatching {
+              val allocatedId = widgetHostManager.allocateId()
+              pendingWidgetId = allocatedId
+              val pickIntent =
+                Intent(AppWidgetManager.ACTION_APPWIDGET_PICK).apply {
+                  putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, allocatedId)
+                }
+              widgetPickLauncher.launch(pickIntent)
+            }
+          },
+          shape = CircleShape,
+          border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+          colors =
+            ButtonDefaults.outlinedButtonColors(
+              containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+              contentColor = MaterialTheme.colorScheme.primary,
+            ),
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("page2_add_widget_button"),
+        ) {
+          Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+          Spacer(modifier = Modifier.width(4.dp))
+          Text("Add widget", style = MaterialTheme.typography.labelSmall)
+        }
+      }
+
+      if (uiState.settings.pinnedWidgetIds.isEmpty()) {
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+          text = "Pin any Android app widget here (Calendar, Spotify, Keep, Weather) while keeping Home distraction-free.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      } else {
+        Spacer(modifier = Modifier.height(10.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          uiState.settings.pinnedWidgetIds.forEach { widgetId ->
+            PinnedAndroidWidgetCard(
+              appWidgetId = widgetId,
+              hostManager = widgetHostManager,
+              onRemove = { id ->
+                launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+                widgetHostManager.deleteId(id)
+                onRemovePinnedWidget(id)
+              },
+            )
+          }
+        }
+      }
+    }
+  }
+  }
+}
+
+@Composable
+private fun StickyNotesPinboardCard(
+  notes: List<StickyNoteItem>,
+  launcherHaptics: LauncherHaptics,
+  onAddNote: () -> Unit,
+  onEditNote: (StickyNoteItem) -> Unit,
+  onTogglePin: (String) -> Unit,
+) {
+  BentoGlassCard(modifier = Modifier.testTag("page1_sticky_notes_card")) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Row(
+        modifier = Modifier.weight(1f).padding(end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Outlined.StickyNote2,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(16.dp),
+        )
+        Text(
+          text = "STICKY NOTES",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f, fill = false),
+        )
+        if (notes.isNotEmpty()) {
+          BentoPillBadge(text = "${notes.size}", highlighted = false)
+        }
+      }
+
+      OutlinedButton(
+        onClick = {
+          launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+          onAddNote()
+        },
+        shape = CircleShape,
+        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+        colors =
+          ButtonDefaults.outlinedButtonColors(
+            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+            contentColor = MaterialTheme.colorScheme.primary,
+          ),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+        modifier = Modifier.minimumInteractiveComponentSize().testTag("page1_add_sticky_note_button"),
+      ) {
+        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+        Spacer(modifier = Modifier.width(4.dp))
+        Text("Note", style = MaterialTheme.typography.labelSmall)
+      }
+    }
+
+    Spacer(modifier = Modifier.height(10.dp))
+
+    if (notes.isEmpty()) {
+      Surface(
+        onClick = {
+          launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+          onAddNote()
+        },
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize(),
+      ) {
+        Text(
+          text = "Pin door codes, reminders, or quick ideas...",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+        )
+      }
+    } else {
+      Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        notes.forEach { note ->
+          val tint = note.color.tintColor
+          Surface(
+            onClick = {
+              launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+              onEditNote(note)
+            },
+            shape = RoundedCornerShape(12.dp),
+            color = tint.copy(alpha = 0.13f),
+            border = BorderStroke(1.dp, tint.copy(alpha = 0.45f)),
+            modifier = Modifier.width(164.dp).testTag("sticky_note_card_${note.id}"),
+          ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Box(
+                  modifier =
+                    Modifier
+                      .width(24.dp)
+                      .height(3.dp)
+                      .clip(CircleShape)
+                      .background(tint),
+                )
+                IconButton(
+                  onClick = {
+                    launcherHaptics.trigger(LauncherHapticEvent.TOGGLE_SWITCH)
+                    onTogglePin(note.id)
+                  },
+                  modifier = Modifier.size(28.dp).testTag("sticky_note_pin_${note.id}"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Outlined.PushPin,
+                    contentDescription = if (note.isPinned) "Unpin note" else "Pin note",
+                    tint = if (note.isPinned) tint else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.size(14.dp),
+                  )
+                }
+              }
+              Text(
+                text = note.text,
+                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun DailyChecklistCard(
+  tasks: List<DailyTaskItem>,
+  launcherHaptics: LauncherHaptics,
+  onAddTask: () -> Unit,
+  onToggleTask: (String) -> Unit,
+  onDeleteTask: (String) -> Unit,
+  onClearDone: () -> Unit,
+) {
+  val doneCount = remember(tasks) { tasks.count { it.isDone } }
+  val progress = remember(tasks, doneCount) {
+    if (tasks.isEmpty()) 0f else doneCount.toFloat() / tasks.size.toFloat()
+  }
+
+  BentoGlassCard(modifier = Modifier.testTag("page1_daily_tasks_card")) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Row(
+        modifier = Modifier.weight(1f).padding(end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Outlined.CheckCircle,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(16.dp),
+        )
+        Text(
+          text = "TODAY'S CHECKLIST",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f, fill = false),
+        )
+        if (tasks.isNotEmpty()) {
+          BentoPillBadge(text = "$doneCount/${tasks.size}", highlighted = doneCount == tasks.size)
+        }
+      }
+
+      Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (doneCount > 0) {
+          Text(
+            text = "Clear done",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier =
+              Modifier
+                .clip(CircleShape)
+                .clickable {
+                  launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+                  onClearDone()
+                }
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .testTag("page1_clear_done_tasks_button"),
+          )
+        }
+        OutlinedButton(
+          onClick = {
+            launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+            onAddTask()
+          },
+          shape = CircleShape,
+          border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+          colors =
+            ButtonDefaults.outlinedButtonColors(
+              containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+              contentColor = MaterialTheme.colorScheme.primary,
+            ),
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("page1_add_task_button"),
+        ) {
+          Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+          Spacer(modifier = Modifier.width(4.dp))
+          Text("Task", style = MaterialTheme.typography.labelSmall)
+        }
+      }
+    }
+
+    if (tasks.isNotEmpty()) {
+      Spacer(modifier = Modifier.height(8.dp))
+      Box(
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .height(3.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+      ) {
+        Box(
+          modifier =
+            Modifier
+              .fillMaxWidth(progress.coerceIn(0f, 1f))
+              .height(3.dp)
+              .clip(CircleShape)
+              .background(MaterialTheme.colorScheme.primary),
+        )
+      }
+      Spacer(modifier = Modifier.height(8.dp))
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        tasks.forEach { task ->
+          Row(
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .clickable {
+                  launcherHaptics.trigger(LauncherHapticEvent.TOGGLE_SWITCH)
+                  onToggleTask(task.id)
+                }
+                .minimumInteractiveComponentSize()
+                .padding(horizontal = 4.dp, vertical = 4.dp)
+                .testTag("daily_task_row_${task.id}"),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              imageVector =
+                if (task.isDone) Icons.Outlined.CheckCircle
+                else Icons.Outlined.RadioButtonUnchecked,
+              contentDescription = if (task.isDone) "Completed" else "Mark complete",
+              tint =
+                if (task.isDone) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+              text = task.title,
+              style =
+                MaterialTheme.typography.bodyMedium.copy(
+                  textDecoration = if (task.isDone) TextDecoration.LineThrough else TextDecoration.None,
+                ),
+              color =
+                if (task.isDone) MaterialTheme.colorScheme.onSurfaceVariant
+                else MaterialTheme.colorScheme.onBackground,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f),
+            )
+            IconButton(
+              onClick = {
+                launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+                onDeleteTask(task.id)
+              },
+              modifier = Modifier.size(32.dp).testTag("daily_task_delete_${task.id}"),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.Close,
+                contentDescription = "Delete task",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.size(15.dp),
+              )
+            }
+          }
+        }
+      }
+    } else {
+      Spacer(modifier = Modifier.height(8.dp))
+      Text(
+        text = "Keep 2–3 tiny wins visible here for today.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+  }
+}
+
+@Composable
+private fun QuickUtilitiesDeckCard(
+  launcherHaptics: LauncherHaptics,
+  onOpenQuickCalc: () -> Unit,
+  onOpenClockAlarms: () -> Unit,
+  onOpenWifiPanel: () -> Unit,
+  onOpenDeskClock: () -> Unit,
+) {
+  val context = LocalContext.current
+  val hasFlash =
+    remember(context) {
+      runCatching { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH) }
+        .getOrDefault(false)
+    }
+  val cameraManager =
+    remember(context) {
+      runCatching { context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager }.getOrNull()
+    }
+  val flashCameraId =
+    remember(cameraManager, hasFlash) {
+      if (!hasFlash || cameraManager == null) null
+      else {
+        runCatching {
+          cameraManager.cameraIdList.firstOrNull { id ->
+            val chars = cameraManager.getCameraCharacteristics(id)
+            chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+          }
+        }.getOrNull()
+      }
+    }
+  var torchOn by remember { mutableStateOf(false) }
+
+  DisposableEffect(cameraManager, flashCameraId) {
+    if (cameraManager == null || flashCameraId == null) {
+      onDispose {}
+    } else {
+      val callback =
+        object : CameraManager.TorchCallback() {
+          override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+            if (cameraId == flashCameraId) {
+              torchOn = enabled
+            }
+          }
+        }
+      runCatching { cameraManager.registerTorchCallback(callback, null) }
+      onDispose { runCatching { cameraManager.unregisterTorchCallback(callback) } }
+    }
+  }
+
+  BentoGlassCard(modifier = Modifier.testTag("page2_quick_tools_card")) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = "QUICK UTILITIES",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      BentoPillBadge(
+        text = if (torchOn) "TORCH ON" else "INSTANT TOOLS",
+        highlighted = torchOn,
+      )
+    }
+
+    Spacer(modifier = Modifier.height(10.dp))
+
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      QuickUtilityTile(
+        icon = if (torchOn) Icons.Outlined.FlashlightOn else Icons.Outlined.FlashlightOff,
+        label = "Torch",
+        subtitle =
+          when {
+            flashCameraId == null -> "Unavailable"
+            torchOn -> "Active"
+            else -> "Tap to toggle"
+          },
+        highlighted = torchOn,
+        onClick = {
+          launcherHaptics.trigger(LauncherHapticEvent.TOGGLE_SWITCH)
+          if (cameraManager != null && flashCameraId != null) {
+            runCatching {
+              val next = !torchOn
+              cameraManager.setTorchMode(flashCameraId, next)
+              torchOn = next
+            }
+          }
+        },
+        modifier = Modifier.weight(1f).testTag("page2_tool_torch_button"),
+      )
+
+      QuickUtilityTile(
+        icon = Icons.Outlined.Calculate,
+        label = "Quick Calc",
+        subtitle = "Math & units",
+        highlighted = false,
+        onClick = {
+          launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+          onOpenQuickCalc()
+        },
+        modifier = Modifier.weight(1f).testTag("page2_tool_calc_button"),
+      )
+    }
+
+    Spacer(modifier = Modifier.height(8.dp))
+
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      QuickUtilityTile(
+        icon = Icons.Outlined.Alarm,
+        label = "Timers",
+        subtitle = "Alarms & clock",
+        highlighted = false,
+        onClick = {
+          launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+          onOpenClockAlarms()
+        },
+        modifier = Modifier.weight(1f).testTag("page2_tool_timer_button"),
+      )
+
+      QuickUtilityTile(
+        icon = Icons.Outlined.Wifi,
+        label = "Wi-Fi",
+        subtitle = "Network panel",
+        highlighted = false,
+        onClick = {
+          launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+          onOpenWifiPanel()
+        },
+        modifier = Modifier.weight(1f).testTag("page2_tool_wifi_button"),
+      )
+    }
+
+    Spacer(modifier = Modifier.height(8.dp))
+
+    QuickUtilityTile(
+      icon = Icons.Outlined.LockClock,
+      label = "Desk Clock Mode",
+      subtitle = "Low-glare OLED ambient display",
+      highlighted = false,
+      onClick = {
+        launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+        onOpenDeskClock()
+      },
+      modifier = Modifier.fillMaxWidth().testTag("page2_tool_desk_clock_button"),
+    )
+  }
+}
+
+@Composable
+private fun QuickUtilityTile(
+  icon: ImageVector,
+  label: String,
+  subtitle: String,
+  highlighted: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    onClick = onClick,
+    shape = RoundedCornerShape(12.dp),
+    color =
+      if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+      else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+    border =
+      BorderStroke(
+        0.9.dp,
+        if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+        else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+      ),
+    modifier = modifier.minimumInteractiveComponentSize(),
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = label,
+        tint = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(18.dp),
+      )
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = label,
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.onBackground,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = subtitle,
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
       }
     }
   }
@@ -867,10 +1778,24 @@ private fun BentoGlassCard(
   content: @Composable ColumnScope.() -> Unit,
 ) {
   val isDark = LocalLauncherIsDark.current
+  val tilt = LocalTiltSpecular.current
   val shape = RoundedCornerShape(16.dp)
   val baseColor = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.70f else 0.86f)
-  val borderColor =
+  val baseRimColor =
     accentTint?.copy(alpha = 0.34f) ?: MaterialTheme.colorScheme.outline.copy(alpha = 0.72f)
+  val borderStroke =
+    if (tilt.x != 0f || tilt.y != 0f) {
+      val shimmerColor = (accentTint ?: Color.White).copy(alpha = if (isDark) 0.38f else 0.55f)
+      val rimBrush =
+        Brush.linearGradient(
+          colors = listOf(shimmerColor, baseRimColor, shimmerColor.copy(alpha = 0.16f)),
+          start = Offset((0.5f - tilt.x * 0.6f) * 700f, (0.5f - tilt.y * 0.6f) * 300f),
+          end = Offset((0.5f + tilt.x * 0.6f) * 700f, (0.5f + tilt.y * 0.6f) * 300f),
+        )
+      BorderStroke(1.dp, rimBrush)
+    } else {
+      BorderStroke(1.dp, baseRimColor)
+    }
 
   val innerContent: @Composable () -> Unit = {
     Box(
@@ -898,7 +1823,7 @@ private fun BentoGlassCard(
       onClick = onClick,
       shape = shape,
       color = baseColor,
-      border = BorderStroke(1.dp, borderColor),
+      border = borderStroke,
       modifier = modifier.fillMaxWidth(),
       content = innerContent,
     )
@@ -906,7 +1831,7 @@ private fun BentoGlassCard(
     Surface(
       shape = shape,
       color = baseColor,
-      border = BorderStroke(1.dp, borderColor),
+      border = borderStroke,
       modifier = modifier.fillMaxWidth(),
       content = innerContent,
     )

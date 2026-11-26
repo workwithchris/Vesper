@@ -29,6 +29,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -37,6 +42,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.Call
@@ -44,15 +50,18 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SelfImprovement
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shop
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -82,6 +91,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -92,11 +102,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.AppInfo
+import com.example.model.AppLayoutStyle
 import com.example.model.AppShortcutItem
 import com.example.model.DrawerProfileFilter
 import com.example.model.DrawerQuickAction
 import com.example.model.LauncherUiState
 import com.example.ui.components.AlphabetScrubberRail
+import com.example.ui.components.AppGridTile
 import com.example.ui.components.AppListRow
 import com.example.ui.components.FramedAppIcon
 import com.example.ui.components.MinimalDropdownItem
@@ -128,14 +140,23 @@ fun AppDrawer(
   onSelectProfileFilter: (DrawerProfileFilter) -> Unit = {},
   onUninstallApp: (AppInfo) -> Unit = {},
   onOpenStorePage: (AppInfo) -> Unit = {},
+  onSelectDrawerLayoutStyle: (AppLayoutStyle) -> Unit = {},
+  onOpenSettingsSection: (String) -> Unit = {},
+  onLaunchAppWithTimedFocus: (AppInfo) -> Unit = {},
 ) {
   val launcherHaptics = rememberLauncherHaptics(uiState.settings.hapticFeedbackEnabled)
   val focusManager = LocalFocusManager.current
+  val keyboardController = LocalSoftwareKeyboardController.current
+
+  fun closeDrawerCleanly() {
+    keyboardController?.hide()
+    focusManager.clearFocus(force = true)
+    onClose()
+  }
 
   BackHandler(enabled = isOpen) {
     launcherHaptics.trigger(LauncherHapticEvent.DRAWER_CLOSE_SWIPE)
-    focusManager.clearFocus(force = true)
-    onClose()
+    closeDrawerCleanly()
   }
 
   var renameTarget by remember { mutableStateOf<AppInfo?>(null) }
@@ -154,11 +175,27 @@ fun AppDrawer(
     modifier = modifier.fillMaxSize(),
   ) {
     val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
+    val isGridLayout = uiState.settings.drawerLayoutStyle == AppLayoutStyle.GRID
     val coroutineScope = rememberCoroutineScope()
     val searchFocusRequester = remember { FocusRequester() }
     val clipboard = LocalClipboardManager.current
     var scrubbingLetter by remember { mutableStateOf<Char?>(null) }
     var copiedMathAnswer by remember(uiState.quickMathResult) { mutableStateOf(false) }
+
+    val gridApps =
+      remember(uiState.drawerSections) {
+        uiState.drawerSections.flatMap { it.apps }
+      }
+
+    val gridLetterIndexMap =
+      remember(gridApps) {
+        val map = mutableMapOf<Char, Int>()
+        gridApps.forEachIndexed { index, app ->
+          map.putIfAbsent(app.initialLetter, index)
+        }
+        map
+      }
 
     val sectionIndexMap =
       remember(uiState.drawerSections) {
@@ -172,44 +209,58 @@ fun AppDrawer(
       }
 
     val visibleTopLetter by
-      remember(uiState.drawerSections) {
+      remember(uiState.drawerSections, gridApps, isGridLayout) {
         derivedStateOf {
-          val firstIdx = listState.firstVisibleItemIndex
-          var runningIndex = 0
-          var currentLetter: Char? = uiState.drawerSections.firstOrNull()?.letter
-          for (section in uiState.drawerSections) {
-            val sectionEnd = runningIndex + 1 + section.apps.size
-            if (firstIdx < sectionEnd) {
-              currentLetter = section.letter
-              break
+          if (isGridLayout) {
+            gridApps.getOrNull(gridState.firstVisibleItemIndex)?.initialLetter
+              ?: uiState.drawerSections.firstOrNull()?.letter
+          } else {
+            val firstIdx = listState.firstVisibleItemIndex
+            var runningIndex = 0
+            var currentLetter: Char? = uiState.drawerSections.firstOrNull()?.letter
+            for (section in uiState.drawerSections) {
+              val sectionEnd = runningIndex + 1 + section.apps.size
+              if (firstIdx < sectionEnd) {
+                currentLetter = section.letter
+                break
+              }
+              runningIndex = sectionEnd
             }
-            runningIndex = sectionEnd
+            currentLetter
           }
-          currentLetter
         }
       }
 
     fun jumpToLetter(letter: Char) {
-      val exactIndex = sectionIndexMap[letter]
+      val targetMap = if (isGridLayout) gridLetterIndexMap else sectionIndexMap
+      val exactIndex = targetMap[letter]
       if (exactIndex != null) {
-        coroutineScope.launch { listState.scrollToItem(exactIndex) }
+        coroutineScope.launch {
+          if (isGridLayout) gridState.scrollToItem(exactIndex)
+          else listState.scrollToItem(exactIndex)
+        }
         return
       }
-      val available = sectionIndexMap.keys.toList()
+      val available = targetMap.keys.toList()
       if (available.isNotEmpty()) {
         val nearest = available.firstOrNull { it >= letter } ?: available.last()
-        val targetIndex = sectionIndexMap[nearest] ?: 0
-        coroutineScope.launch { listState.scrollToItem(targetIndex) }
+        val targetIndex = targetMap[nearest] ?: 0
+        coroutineScope.launch {
+          if (isGridLayout) gridState.scrollToItem(targetIndex)
+          else listState.scrollToItem(targetIndex)
+        }
       }
     }
 
     LaunchedEffect(isOpen, focusSearchOnOpen) {
       if (isOpen && focusSearchOnOpen) {
+        kotlinx.coroutines.yield()
         runCatching { searchFocusRequester.requestFocus() }
+        keyboardController?.show()
       }
     }
 
-    LaunchedEffect(isOpen, initialLetter, sectionIndexMap) {
+    LaunchedEffect(isOpen, initialLetter, sectionIndexMap, isGridLayout) {
       if (isOpen && initialLetter != null && sectionIndexMap.isNotEmpty()) {
         jumpToLetter(initialLetter)
       }
@@ -230,6 +281,7 @@ fun AppDrawer(
           uiState.drawerQuickAction == null
       ) {
         launcherHaptics.trigger(LauncherHapticEvent.APP_LAUNCH)
+        keyboardController?.hide()
         onLaunchApp(uiState.filteredDrawerApps.first())
       }
     }
@@ -239,7 +291,7 @@ fun AppDrawer(
     val accentColor = MaterialTheme.colorScheme.primary
 
     val drawerCloseSwipeConnection =
-      remember(listState, onClose, launcherHaptics, focusManager) {
+      remember(listState, gridState, isGridLayout, onClose, launcherHaptics, focusManager, keyboardController) {
         object : NestedScrollConnection {
           private var downwardOverscroll = 0f
 
@@ -249,13 +301,14 @@ fun AppDrawer(
             source: NestedScrollSource,
           ): Offset {
             if (source == NestedScrollSource.UserInput) {
-              if (available.y > 0f && !listState.canScrollBackward) {
+              val canScrollBack =
+                if (isGridLayout) gridState.canScrollBackward else listState.canScrollBackward
+              if (available.y > 0f && !canScrollBack) {
                 downwardOverscroll += available.y
                 if (downwardOverscroll > 64f) {
                   downwardOverscroll = 0f
                   launcherHaptics.trigger(LauncherHapticEvent.DRAWER_CLOSE_SWIPE)
-                  focusManager.clearFocus(force = true)
-                  onClose()
+                  closeDrawerCleanly()
                 }
               } else {
                 downwardOverscroll = 0f
@@ -300,7 +353,7 @@ fun AppDrawer(
                     if (dragY > 60f) {
                       dragY = 0f
                       launcherHaptics.trigger(LauncherHapticEvent.DRAWER_CLOSE_SWIPE)
-                      onClose()
+                      closeDrawerCleanly()
                     }
                   },
                 )
@@ -316,8 +369,25 @@ fun AppDrawer(
           )
           IconButton(
             onClick = {
+              launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+              val nextStyle = if (isGridLayout) AppLayoutStyle.LIST else AppLayoutStyle.GRID
+              onSelectDrawerLayoutStyle(nextStyle)
+            },
+            modifier = Modifier.minimumInteractiveComponentSize().testTag("drawer_layout_toggle_button"),
+          ) {
+            Icon(
+              imageVector =
+                if (isGridLayout) Icons.AutoMirrored.Outlined.FormatListBulleted
+                else Icons.Outlined.GridView,
+              contentDescription =
+                if (isGridLayout) "Switch to list layout" else "Switch to grid layout",
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          IconButton(
+            onClick = {
               launcherHaptics.trigger(LauncherHapticEvent.DRAWER_CLOSE_SWIPE)
-              onClose()
+              closeDrawerCleanly()
             },
             modifier = Modifier.minimumInteractiveComponentSize().testTag("close_drawer_button"),
           ) {
@@ -609,6 +679,59 @@ fun AppDrawer(
           }
         }
 
+        // Inline Settings quick-jump matches while searching
+        if (uiState.matchedSettingsTargets.isNotEmpty()) {
+          Spacer(modifier = Modifier.height(10.dp))
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            uiState.matchedSettingsTargets.forEach { target ->
+              Surface(
+                onClick = {
+                  launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+                  keyboardController?.hide()
+                  focusManager.clearFocus(force = true)
+                  onOpenSettingsSection(target.sectionKey)
+                },
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(0.8.dp, accentColor.copy(alpha = 0.38f)),
+                modifier = Modifier.fillMaxWidth().testTag("settings_result_${target.sectionKey}"),
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Icon(
+                    imageVector = Icons.Outlined.Settings,
+                    contentDescription = "Open Vesper setting",
+                    tint = accentColor,
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Spacer(modifier = Modifier.width(10.dp))
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = target.title,
+                      style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                      color = MaterialTheme.colorScheme.onBackground,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                      text = "Settings · ${target.subtitle}",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+
         Spacer(modifier = Modifier.height(4.dp))
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -669,198 +792,168 @@ fun AppDrawer(
                     }
                   }
                 }
-              LazyColumn(
-                state = listState,
-                flingBehavior = scaledFling,
-                contentPadding =
-                  PaddingValues(
-                    start = if (leftScrubber) 8.dp else 24.dp,
-                    end = if (rightScrubber) 8.dp else 24.dp,
-                    top = 2.dp,
-                    bottom = 16.dp,
-                  ),
-                modifier = Modifier.weight(1f).fillMaxHeight().testTag("drawer_app_list"),
-              ) {
-                uiState.drawerSections.forEach { section ->
-                  item(
-                    key = "header_${section.letter}",
-                    contentType = "section_header",
-                  ) {
-                    Text(
-                      text = section.letter.toString(),
-                      style =
-                        MaterialTheme.typography.titleMedium.copy(
-                          fontSize = 13.sp,
-                          fontWeight = FontWeight.SemiBold,
-                          color = accentColor,
-                        ),
-                      modifier = Modifier.padding(top = 6.dp, bottom = 2.dp, start = 4.dp),
-                    )
-                  }
-                  itemsIndexed(
-                    items = section.apps,
-                    key = { _, app -> "drawer_${app.componentKey}" },
-                    contentType = { _, _ -> "drawer_app" },
+              if (isGridLayout) {
+                LazyVerticalGrid(
+                  columns = GridCells.Fixed(4),
+                  state = gridState,
+                  flingBehavior = scaledFling,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  verticalArrangement = Arrangement.spacedBy(12.dp),
+                  contentPadding =
+                    PaddingValues(
+                      start = if (leftScrubber) 8.dp else 20.dp,
+                      end = if (rightScrubber) 8.dp else 20.dp,
+                      top = 8.dp,
+                      bottom = 20.dp,
+                    ),
+                  modifier = Modifier.weight(1f).fillMaxHeight().testTag("drawer_app_grid"),
+                ) {
+                  gridItemsIndexed(
+                    items = gridApps,
+                    key = { _, app -> "drawer_grid_${app.componentKey}" },
+                    contentType = { _, _ -> "drawer_app_grid" },
                   ) { _, app ->
                     val isFav = app.componentKey in favoriteKeys
-                    AppListRow(
+                    AppGridTile(
                       app = app,
                       showLabel = true,
                       hapticEnabled = uiState.settings.hapticFeedbackEnabled,
                       showDailyLaunchCount = uiState.settings.showDailyLaunchCounts,
-                      iconSize = 34.dp,
-                      verticalPadding = 4.dp,
-                      horizontalGap = 12.dp,
-                      onTap = { onLaunchApp(app) },
-                      showDivider = false,
+                      badgeCount = uiState.badgeCountsByPackage[app.packageName] ?: 0,
+                      iconSize = 48.dp,
+                      onTap = {
+                        keyboardController?.hide()
+                        onLaunchApp(app)
+                      },
                     ) { dismiss ->
-                      MinimalDropdownItem(
-                        text = stringResource(R.string.app_info),
-                        icon = {
-                          Icon(
-                            Icons.Outlined.Info,
-                            contentDescription = null,
-                            tint = accentColor,
-                          )
+                      DrawerAppContextMenuItems(
+                        app = app,
+                        isFavorite = isFav,
+                        accentColor = accentColor,
+                        shortcuts = uiState.appShortcutsByPackage[app.packageName].orEmpty(),
+                        launcherHaptics = launcherHaptics,
+                        dismiss = dismiss,
+                        onOpenAppInfo = onOpenAppInfo,
+                        onToggleFavorite = onToggleFavorite,
+                        onLaunchAppWithTimedFocus = {
+                          keyboardController?.hide()
+                          onLaunchAppWithTimedFocus(app)
                         },
+                        onRename = { renameTarget = app },
+                        onLaunchShortcut = onLaunchShortcut,
+                        onToggleMindfulPause = onToggleMindfulPause,
+                        onHideApp = onHideApp,
+                        onOpenStorePage = onOpenStorePage,
+                        onUninstallApp = onUninstallApp,
+                      )
+                    }
+                  }
+
+                  if (uiState.searchQuery.isNotBlank() && mathAnswer == null) {
+                    item(
+                      key = "web_search_footer",
+                      span = { GridItemSpan(maxLineSpan) },
+                    ) {
+                      Spacer(modifier = Modifier.height(12.dp))
+                      WebSearchActionCard(
+                        query = uiState.searchQuery.trim(),
+                        accentColor = accentColor,
                         onClick = {
-                          launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
-                          dismiss()
-                          onOpenAppInfo(app)
+                          launcherHaptics.trigger(LauncherHapticEvent.APP_LAUNCH)
+                          keyboardController?.hide()
+                          onWebSearch(uiState.searchQuery)
                         },
                       )
-                      MinimalDropdownItem(
-                        text =
-                          stringResource(
-                            if (isFav) R.string.remove_from_favorites
-                            else R.string.add_to_favorites
+                    }
+                  }
+                }
+              } else {
+                LazyColumn(
+                  state = listState,
+                  flingBehavior = scaledFling,
+                  contentPadding =
+                    PaddingValues(
+                      start = if (leftScrubber) 8.dp else 24.dp,
+                      end = if (rightScrubber) 8.dp else 24.dp,
+                      top = 2.dp,
+                      bottom = 16.dp,
+                    ),
+                  modifier = Modifier.weight(1f).fillMaxHeight().testTag("drawer_app_list"),
+                ) {
+                  uiState.drawerSections.forEach { section ->
+                    item(
+                      key = "header_${section.letter}",
+                      contentType = "section_header",
+                    ) {
+                      Text(
+                        text = section.letter.toString(),
+                        style =
+                          MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accentColor,
                           ),
-                        icon = {
-                          Icon(
-                            if (isFav) Icons.Outlined.Star else Icons.Outlined.StarOutline,
-                            contentDescription = null,
-                            tint = accentColor,
-                          )
-                        },
-                        onClick = {
-                          launcherHaptics.trigger(LauncherHapticEvent.TOGGLE_SWITCH)
-                          dismiss()
-                          onToggleFavorite(app)
-                        },
+                        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp, start = 4.dp),
                       )
-                      MinimalDropdownItem(
-                        text = stringResource(R.string.rename_app),
-                        icon = {
-                          Icon(
-                            Icons.Outlined.Edit,
-                            contentDescription = null,
-                            tint = accentColor,
-                          )
+                    }
+                    itemsIndexed(
+                      items = section.apps,
+                      key = { _, app -> "drawer_${app.componentKey}" },
+                      contentType = { _, _ -> "drawer_app" },
+                    ) { _, app ->
+                      val isFav = app.componentKey in favoriteKeys
+                      AppListRow(
+                        app = app,
+                        showLabel = true,
+                        hapticEnabled = uiState.settings.hapticFeedbackEnabled,
+                        showDailyLaunchCount = uiState.settings.showDailyLaunchCounts,
+                        badgeCount = uiState.badgeCountsByPackage[app.packageName] ?: 0,
+                        iconSize = 34.dp,
+                        verticalPadding = 4.dp,
+                        horizontalGap = 12.dp,
+                        onTap = {
+                          keyboardController?.hide()
+                          onLaunchApp(app)
                         },
-                        onClick = {
-                          launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
-                          dismiss()
-                          renameTarget = app
-                        },
-                      )
-                      uiState.appShortcutsByPackage[app.packageName].orEmpty().take(3).forEach { shortcut ->
-                        MinimalDropdownItem(
-                          text = shortcut.shortLabel,
-                          icon = {
-                            Icon(
-                              Icons.Outlined.Bolt,
-                              contentDescription = null,
-                              tint = accentColor,
-                            )
+                        showDivider = false,
+                      ) { dismiss ->
+                        DrawerAppContextMenuItems(
+                          app = app,
+                          isFavorite = isFav,
+                          accentColor = accentColor,
+                          shortcuts = uiState.appShortcutsByPackage[app.packageName].orEmpty(),
+                          launcherHaptics = launcherHaptics,
+                          dismiss = dismiss,
+                          onOpenAppInfo = onOpenAppInfo,
+                          onToggleFavorite = onToggleFavorite,
+                          onLaunchAppWithTimedFocus = {
+                            keyboardController?.hide()
+                            onLaunchAppWithTimedFocus(app)
                           },
-                          onClick = {
-                            launcherHaptics.trigger(LauncherHapticEvent.APP_LAUNCH)
-                            dismiss()
-                            onLaunchShortcut(shortcut)
-                          },
-                        )
-                      }
-                      MinimalDropdownItem(
-                        text =
-                          stringResource(
-                            if (app.isMindfulPaused) R.string.mindful_pause_remove
-                            else R.string.mindful_pause_add
-                          ),
-                        icon = {
-                          Icon(
-                            Icons.Outlined.SelfImprovement,
-                            contentDescription = null,
-                            tint = accentColor,
-                          )
-                        },
-                        onClick = {
-                          launcherHaptics.trigger(LauncherHapticEvent.TOGGLE_SWITCH)
-                          dismiss()
-                          onToggleMindfulPause(app)
-                        },
-                      )
-                      MinimalDropdownItem(
-                        text = stringResource(R.string.hide_app),
-                        icon = {
-                          Icon(
-                            Icons.Outlined.VisibilityOff,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                          )
-                        },
-                        onClick = {
-                          launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
-                          dismiss()
-                          onHideApp(app)
-                        },
-                      )
-                      MinimalDropdownItem(
-                        text = "Store page",
-                        icon = {
-                          Icon(
-                            Icons.Outlined.Shop,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                          )
-                        },
-                        onClick = {
-                          launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
-                          dismiss()
-                          onOpenStorePage(app)
-                        },
-                      )
-                      if (!app.isSystemApp) {
-                        MinimalDropdownItem(
-                          text = "Uninstall",
-                          icon = {
-                            Icon(
-                              Icons.Outlined.DeleteOutline,
-                              contentDescription = null,
-                              tint = DangerRed,
-                            )
-                          },
-                          onClick = {
-                            launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
-                            dismiss()
-                            onUninstallApp(app)
-                          },
+                          onRename = { renameTarget = app },
+                          onLaunchShortcut = onLaunchShortcut,
+                          onToggleMindfulPause = onToggleMindfulPause,
+                          onHideApp = onHideApp,
+                          onOpenStorePage = onOpenStorePage,
+                          onUninstallApp = onUninstallApp,
                         )
                       }
                     }
                   }
-                }
 
-                if (uiState.searchQuery.isNotBlank() && mathAnswer == null) {
-                  item(key = "web_search_footer") {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    WebSearchActionCard(
-                      query = uiState.searchQuery.trim(),
-                      accentColor = accentColor,
-                      onClick = {
-                        launcherHaptics.trigger(LauncherHapticEvent.APP_LAUNCH)
-                        onWebSearch(uiState.searchQuery)
-                      },
-                    )
+                  if (uiState.searchQuery.isNotBlank() && mathAnswer == null) {
+                    item(key = "web_search_footer") {
+                      Spacer(modifier = Modifier.height(12.dp))
+                      WebSearchActionCard(
+                        query = uiState.searchQuery.trim(),
+                        accentColor = accentColor,
+                        onClick = {
+                          launcherHaptics.trigger(LauncherHapticEvent.APP_LAUNCH)
+                          keyboardController?.hide()
+                          onWebSearch(uiState.searchQuery)
+                        },
+                      )
+                    }
                   }
                 }
               }
@@ -919,6 +1012,149 @@ fun AppDrawer(
         renameTarget = null
       },
       onDismiss = { renameTarget = null },
+    )
+  }
+}
+
+@Composable
+private fun DrawerAppContextMenuItems(
+  app: AppInfo,
+  isFavorite: Boolean,
+  accentColor: Color,
+  shortcuts: List<AppShortcutItem>,
+  launcherHaptics: com.example.util.LauncherHaptics,
+  dismiss: () -> Unit,
+  onOpenAppInfo: (AppInfo) -> Unit,
+  onToggleFavorite: (AppInfo) -> Unit,
+  onLaunchAppWithTimedFocus: () -> Unit,
+  onRename: () -> Unit,
+  onLaunchShortcut: (AppShortcutItem) -> Unit,
+  onToggleMindfulPause: (AppInfo) -> Unit,
+  onHideApp: (AppInfo) -> Unit,
+  onOpenStorePage: (AppInfo) -> Unit,
+  onUninstallApp: (AppInfo) -> Unit,
+) {
+  MinimalDropdownItem(
+    text = stringResource(R.string.app_info),
+    icon = {
+      Icon(Icons.Outlined.Info, contentDescription = null, tint = accentColor)
+    },
+    onClick = {
+      launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+      dismiss()
+      onOpenAppInfo(app)
+    },
+  )
+  MinimalDropdownItem(
+    text = "Launch with 5m focus",
+    icon = {
+      Icon(Icons.Outlined.Timer, contentDescription = null, tint = accentColor)
+    },
+    onClick = {
+      launcherHaptics.trigger(LauncherHapticEvent.APP_LAUNCH)
+      dismiss()
+      onLaunchAppWithTimedFocus()
+    },
+  )
+  MinimalDropdownItem(
+    text =
+      stringResource(
+        if (isFavorite) R.string.remove_from_favorites
+        else R.string.add_to_favorites
+      ),
+    icon = {
+      Icon(
+        if (isFavorite) Icons.Outlined.Star else Icons.Outlined.StarOutline,
+        contentDescription = null,
+        tint = accentColor,
+      )
+    },
+    onClick = {
+      launcherHaptics.trigger(LauncherHapticEvent.TOGGLE_SWITCH)
+      dismiss()
+      onToggleFavorite(app)
+    },
+  )
+  MinimalDropdownItem(
+    text = stringResource(R.string.rename_app),
+    icon = {
+      Icon(Icons.Outlined.Edit, contentDescription = null, tint = accentColor)
+    },
+    onClick = {
+      launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+      dismiss()
+      onRename()
+    },
+  )
+  shortcuts.take(3).forEach { shortcut ->
+    MinimalDropdownItem(
+      text = shortcut.shortLabel,
+      icon = {
+        Icon(Icons.Outlined.Bolt, contentDescription = null, tint = accentColor)
+      },
+      onClick = {
+        launcherHaptics.trigger(LauncherHapticEvent.APP_LAUNCH)
+        dismiss()
+        onLaunchShortcut(shortcut)
+      },
+    )
+  }
+  MinimalDropdownItem(
+    text =
+      stringResource(
+        if (app.isMindfulPaused) R.string.mindful_pause_remove
+        else R.string.mindful_pause_add
+      ),
+    icon = {
+      Icon(Icons.Outlined.SelfImprovement, contentDescription = null, tint = accentColor)
+    },
+    onClick = {
+      launcherHaptics.trigger(LauncherHapticEvent.TOGGLE_SWITCH)
+      dismiss()
+      onToggleMindfulPause(app)
+    },
+  )
+  MinimalDropdownItem(
+    text = stringResource(R.string.hide_app),
+    icon = {
+      Icon(
+        Icons.Outlined.VisibilityOff,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    },
+    onClick = {
+      launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+      dismiss()
+      onHideApp(app)
+    },
+  )
+  MinimalDropdownItem(
+    text = "Store page",
+    icon = {
+      Icon(
+        Icons.Outlined.Shop,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    },
+    onClick = {
+      launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+      dismiss()
+      onOpenStorePage(app)
+    },
+  )
+  if (!app.isSystemApp) {
+    MinimalDropdownItem(
+      text = "Uninstall",
+      icon = {
+        Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = DangerRed)
+      },
+      onClick = {
+        launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+        dismiss()
+        onUninstallApp(app)
+      },
     )
   }
 }

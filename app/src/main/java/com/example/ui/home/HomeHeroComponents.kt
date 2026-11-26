@@ -85,6 +85,7 @@ import com.example.model.AppShortcutItem
 import com.example.model.ResolvedFolder
 import com.example.ui.components.AppListRow
 import com.example.ui.components.MinimalDropdownItem
+import com.example.ui.components.UnreadBadgePill
 import com.example.ui.components.toComposeShape
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.GeistMonoNumericStyle
@@ -249,6 +250,7 @@ fun HomeFolderRow(
   onDeleteFolder: () -> Unit,
   shortcutsByPackage: Map<String, List<AppShortcutItem>> = emptyMap(),
   onLaunchShortcut: (AppShortcutItem) -> Unit = {},
+  badgeCountsByPackage: Map<String, Int> = emptyMap(),
 ) {
   var menuExpanded by remember { mutableStateOf(false) }
   val launcherHaptics = rememberLauncherHaptics(hapticEnabled)
@@ -268,6 +270,9 @@ fun HomeFolderRow(
 
   val totalFolderLaunches = remember(resolvedFolder.apps) {
     resolvedFolder.apps.sumOf { it.dailyLaunchCount }
+  }
+  val totalFolderBadges = remember(resolvedFolder.apps, badgeCountsByPackage) {
+    resolvedFolder.apps.sumOf { badgeCountsByPackage[it.packageName] ?: 0 }
   }
   val isSmartAutoFolder = remember(resolvedFolder.folder.id) {
     SmartFolderCategorizer.isSmartFolder(resolvedFolder.folder)
@@ -338,18 +343,32 @@ fun HomeFolderRow(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Box(
-          modifier =
-            Modifier
-              .size(42.dp)
-              .clip(iconShape),
+          modifier = Modifier.size(42.dp),
           contentAlignment = Alignment.Center,
         ) {
-          Icon(
-            imageVector = if (expanded) Icons.Outlined.FolderOpen else Icons.Outlined.Folder,
-            contentDescription = resolvedFolder.folder.name,
-            tint = iconTint,
-            modifier = Modifier.size(24.dp),
-          )
+          Box(
+            modifier =
+              Modifier
+                .size(42.dp)
+                .clip(iconShape),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = if (expanded) Icons.Outlined.FolderOpen else Icons.Outlined.Folder,
+              contentDescription = resolvedFolder.folder.name,
+              tint = iconTint,
+              modifier = Modifier.size(24.dp),
+            )
+          }
+          if (totalFolderBadges > 0) {
+            UnreadBadgePill(
+              count = totalFolderBadges,
+              modifier =
+                Modifier
+                  .align(Alignment.TopEnd)
+                  .testTag("folder_unread_badge_${resolvedFolder.folder.name}"),
+            )
+          }
         }
 
         if (showLabel) {
@@ -434,6 +453,7 @@ fun HomeFolderRow(
               showLabel = showLabel,
               hapticEnabled = hapticEnabled,
               showDailyLaunchCount = showDailyLaunchCount,
+              badgeCount = badgeCountsByPackage[app.packageName] ?: 0,
               iconSize = 36.dp,
               onTap = { onLaunchApp(app) },
               showDivider = false,
@@ -548,6 +568,7 @@ fun HomeFolderRow(
 fun DailyIntentionPill(
   intention: String,
   hapticEnabled: Boolean = true,
+  isWindDownActive: Boolean = false,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -575,7 +596,8 @@ fun DailyIntentionPill(
     ) {
       Icon(
         imageVector = Icons.Outlined.TaskAlt,
-        contentDescription = "Today's focus intention",
+        contentDescription =
+          if (isWindDownActive) "Tomorrow's priority" else "Today's focus intention",
         tint =
           if (hasIntention) MaterialTheme.colorScheme.primary
           else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -583,7 +605,13 @@ fun DailyIntentionPill(
       )
       Spacer(modifier = Modifier.width(8.dp))
       Text(
-        text = if (hasIntention) intention else "Set today's intention...",
+        text =
+          when {
+            hasIntention && isWindDownActive -> "Tomorrow: $intention"
+            hasIntention -> intention
+            isWindDownActive -> "Set tomorrow's #1 priority..."
+            else -> "Set today's intention..."
+          },
         style = MaterialTheme.typography.bodyMedium,
         color =
           if (hasIntention) MaterialTheme.colorScheme.onBackground
@@ -599,19 +627,27 @@ fun DailyIntentionPill(
 @Composable
 fun DailyIntentionDialog(
   currentIntention: String,
+  isWindDownActive: Boolean = false,
   onSave: (String) -> Unit,
   onDismiss: () -> Unit,
 ) {
-  var text by remember(currentIntention) { mutableStateOf(currentIntention) }
+  var text by remember(currentIntention, isWindDownActive) { mutableStateOf(currentIntention) }
   AlertDialog(
     onDismissRequest = onDismiss,
     shape = RoundedCornerShape(12.dp),
     containerColor = MaterialTheme.colorScheme.surface,
-    title = { Text("Today's intention") },
+    title = {
+      Text(if (isWindDownActive) "Tomorrow's #1 priority" else "Today's intention")
+    },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-          text = "Keep one quiet daily priority anchored at the top of your home screen.",
+          text =
+            if (isWindDownActive) {
+              "Wind-Down Sanctuary is active. Capture one clear priority for tomorrow before resting."
+            } else {
+              "Keep one quiet daily priority anchored at the top of your home screen."
+            },
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -619,7 +655,12 @@ fun DailyIntentionDialog(
           value = text,
           onValueChange = { if (it.length <= 80) text = it },
           singleLine = true,
-          placeholder = { Text("e.g. Ship v1.1 release cleanly") },
+          placeholder = {
+            Text(
+              if (isWindDownActive) "e.g. Finish design review before noon"
+              else "e.g. Ship v1.1 release cleanly"
+            )
+          },
           colors =
             OutlinedTextFieldDefaults.colors(
               focusedBorderColor = MaterialTheme.colorScheme.primary,

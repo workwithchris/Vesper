@@ -1,14 +1,25 @@
 package com.example.ui.home
 
+import android.Manifest
 import android.app.WallpaperManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.os.BatteryManager
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.text.format.DateFormat as AndroidDateFormat
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -35,6 +46,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -61,6 +79,7 @@ import androidx.compose.material.icons.outlined.SelfImprovement
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material.icons.outlined.Thunderstorm
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.CircularProgressIndicator
@@ -105,16 +124,35 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
+import com.example.media.NowPlayingController
+import com.example.media.rememberNowPlayingController
 import com.example.model.AppFolder
 import com.example.model.AppInfo
+import com.example.model.AppLayoutStyle
 import com.example.model.AppShortcutItem
 import com.example.model.CalendarEventPreview
+import com.example.model.ClockFormatPreference
 import com.example.model.HomeGestureAction
+import com.example.model.HomeMode
 import com.example.model.LauncherUiState
+import com.example.model.ShakeGestureAction
+import com.example.model.StickyNoteColor
+import com.example.model.StickyNoteItem
 import com.example.model.WeatherEffectType
 import com.example.model.WeatherLocation
+import com.example.sensors.SensorMath
+import com.example.sensors.hasActivityRecognitionPermission
+import com.example.sensors.rememberAmbientLuxState
+import com.example.sensors.rememberCompassAndBarometerState
+import com.example.sensors.rememberDailyStepsSensorEffect
+import com.example.sensors.rememberDeskStandChargingState
+import com.example.sensors.rememberFlipToFocusEffect
+import com.example.sensors.rememberShakeGestureEffect
+import com.example.sensors.rememberTorchState
 import com.example.ui.components.AlphabetScrubberRail
+import com.example.ui.components.AppGridTile
 import com.example.ui.components.AppListRow
+import com.example.ui.components.FavoriteAppsPickerDialog
 import com.example.ui.components.FolderEditorDialog
 import com.example.ui.components.MinimalDropdownItem
 import com.example.ui.components.RenameAppDialog
@@ -169,6 +207,24 @@ fun HomeScreen(
   isDrawerOpen: Boolean = false,
   homeIntentTrigger: Int = 0,
   onUseDeviceLocation: () -> Unit = {},
+  onSaveStickyNote: (existingId: String?, text: String, color: StickyNoteColor, isPinned: Boolean) -> Unit = { _, _, _, _ -> },
+  onDeleteStickyNote: (String) -> Unit = {},
+  onTogglePinStickyNote: (String) -> Unit = {},
+  onAddDailyTask: (String) -> Unit = {},
+  onToggleDailyTask: (String) -> Unit = {},
+  onDeleteDailyTask: (String) -> Unit = {},
+  onClearCompletedTasks: () -> Unit = {},
+  onOpenWifiPanel: () -> Unit = {},
+  onFlipToFocusChanged: (Boolean) -> Unit = {},
+  onRawStepSample: (Int) -> Unit = {},
+  onBarometerPressureSample: (Float) -> Unit = {},
+  onLaunchAppWithTimedFocus: (AppInfo) -> Unit = {},
+  onSelectHomeMode: (HomeMode) -> Unit = {},
+  onToggleAutoSwitchHomeMode: (Boolean) -> Unit = {},
+  onSaveTomorrowPriority: (String) -> Unit = {},
+  onSaveModeFavorites: (HomeMode, List<AppInfo>) -> Unit = { _, _ -> },
+  onAddPinnedWidget: (Int) -> Unit = {},
+  onRemovePinnedWidget: (Int) -> Unit = {},
 ) {
   val context = LocalContext.current
   val view = LocalView.current
@@ -181,11 +237,52 @@ fun HomeScreen(
   var showCityPicker by remember { mutableStateOf(false) }
   var showIntentionDialog by remember { mutableStateOf(false) }
   var showScratchpadDialog by remember { mutableStateOf(false) }
+  var showNewStickyNoteDialog by remember { mutableStateOf(false) }
+  var editingStickyNote by remember { mutableStateOf<StickyNoteItem?>(null) }
+  var showAddTaskDialog by remember { mutableStateOf(false) }
+  var showQuickCalcDialog by remember { mutableStateOf(false) }
+  var showHomeModeDialog by remember { mutableStateOf(false) }
+  var customizingModeFavorites by remember { mutableStateOf<HomeMode?>(null) }
+  var showBoxBreathingDialog by remember { mutableStateOf(false) }
+  var manualDeskClockOpen by remember { mutableStateOf(false) }
+  var dismissedAutoDeskStandSession by remember { mutableStateOf(false) }
+  var hasStepPermission by remember(context) { mutableStateOf(hasActivityRecognitionPermission(context)) }
   var systemLowPowerMode by remember { mutableStateOf(isSystemLowPowerOrReducedMotion(context)) }
   var batteryPercentState by remember { mutableStateOf<Int?>(null) }
   val hapticsEnabled = uiState.settings.hapticFeedbackEnabled
   val launcherHaptics = rememberLauncherHaptics(hapticsEnabled)
   val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
+  val nowPlayingController =
+    rememberNowPlayingController(enabled = uiState.settings.nowPlayingEnabled && !isDrawerOpen)
+
+  val stepPermissionLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+      hasStepPermission = granted || hasActivityRecognitionPermission(context)
+    }
+
+  val notificationPermissionLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+
+  val requestFocusNotificationsIfNeeded: () -> Unit = {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      val granted =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+          PackageManager.PERMISSION_GRANTED
+      if (!granted) {
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+      }
+    }
+  }
+
+  val startFocusTimerWithPermission: (Int) -> Unit = { minutes ->
+    requestFocusNotificationsIfNeeded()
+    onStartFocusTimer(minutes)
+  }
+
+  val launchAppWithTimedFocusWithPermission: (AppInfo) -> Unit = { app ->
+    requestFocusNotificationsIfNeeded()
+    onLaunchAppWithTimedFocus(app)
+  }
 
   BackHandler(enabled = expandedFolderIds.isNotEmpty()) {
     expandedFolderIds = emptySet()
@@ -196,6 +293,7 @@ fun HomeScreen(
       if (event == Lifecycle.Event.ON_RESUME) {
         currentTimeMillis = System.currentTimeMillis()
         systemLowPowerMode = isSystemLowPowerOrReducedMotion(context)
+        hasStepPermission = hasActivityRecognitionPermission(context)
       }
     }
     lifecycleOwner.lifecycle.addObserver(observer)
@@ -280,16 +378,31 @@ fun HomeScreen(
     }
   }
 
+  val use24HourClock =
+    remember(uiState.settings.clockFormat, context) {
+      when (uiState.settings.clockFormat) {
+        ClockFormatPreference.HOUR_24 -> true
+        ClockFormatPreference.HOUR_12 -> false
+        ClockFormatPreference.SYSTEM -> AndroidDateFormat.is24HourFormat(context)
+      }
+    }
   val timeFormatter =
-    remember(showClockSeconds) {
-      SimpleDateFormat(if (showClockSeconds) "h:mm:ss" else "h:mm", Locale.getDefault())
+    remember(showClockSeconds, use24HourClock) {
+      val pattern =
+        when {
+          use24HourClock && showClockSeconds -> "HH:mm:ss"
+          use24HourClock -> "HH:mm"
+          showClockSeconds -> "h:mm:ss"
+          else -> "h:mm"
+        }
+      SimpleDateFormat(pattern, Locale.getDefault())
     }
   val amPmFormatter = remember { SimpleDateFormat("a", Locale.getDefault()) }
   val dateFormatter = remember { SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()) }
   val tickBucket = currentTimeMillis / (if (showClockSeconds) 1_000L else 60_000L)
   val nowDate = remember(tickBucket) { Date(currentTimeMillis) }
   val formattedTime = timeFormatter.format(nowDate)
-  val amPmLabel = amPmFormatter.format(nowDate)
+  val amPmLabel = if (use24HourClock) "" else amPmFormatter.format(nowDate)
   val formattedDate = dateFormatter.format(nowDate)
   val minuteBucket = currentTimeMillis / 60_000L
   val hourOfDay =
@@ -300,8 +413,10 @@ fun HomeScreen(
   val coastalPalette = remember(hourOfDay) { resolveMiamiCoastalPalette(hourOfDay) }
 
   val listState = rememberLazyListState()
+  val gridState = rememberLazyGridState()
+  val isGridLayout = uiState.settings.appLayoutStyle == AppLayoutStyle.GRID
   val drawerSwipeConnection =
-    remember(listState, onOpenDrawer, onExpandNotificationShade, launcherHaptics) {
+    remember(listState, gridState, isGridLayout, onOpenDrawer, onExpandNotificationShade, launcherHaptics) {
       object : NestedScrollConnection {
         private var upwardOverscroll = 0f
         private var downwardOverscroll = 0f
@@ -312,15 +427,17 @@ fun HomeScreen(
           source: NestedScrollSource,
         ): Offset {
           if (source == NestedScrollSource.UserInput) {
-            if (available.y < 0f && !listState.canScrollForward) {
+            val canScrollForward = if (isGridLayout) gridState.canScrollForward else listState.canScrollForward
+            val canScrollBackward = if (isGridLayout) gridState.canScrollBackward else listState.canScrollBackward
+            if (available.y < 0f && !canScrollForward) {
               downwardOverscroll = 0f
               upwardOverscroll += -available.y
               if (upwardOverscroll > 64f) {
                 upwardOverscroll = 0f
                 launcherHaptics.trigger(LauncherHapticEvent.DRAWER_OPEN_SWIPE)
-                onOpenDrawer(false, null)
+                onOpenDrawer(true, null)
               }
-            } else if (available.y > 0f && !listState.canScrollBackward) {
+            } else if (available.y > 0f && !canScrollBackward) {
               upwardOverscroll = 0f
               downwardOverscroll += available.y
               if (downwardOverscroll > 72f) {
@@ -406,6 +523,82 @@ fun HomeScreen(
     val usesBackdropOverlay =
       uiState.settings.useSystemWallpaper || uiState.settings.coastalBackdropEnabled || hasCustomWallpaper
 
+    val gyroParallax =
+      rememberGyroscopeParallaxState(
+        enabled = !effectiveReducedMotion && (usesBackdropOverlay || uiState.settings.weatherPhysicsShimmerEnabled)
+      )
+    val shimmerTiltX =
+      if (uiState.settings.weatherPhysicsShimmerEnabled && !effectiveReducedMotion) gyroParallax.offsetX else 0f
+    val shimmerTiltY =
+      if (uiState.settings.weatherPhysicsShimmerEnabled && !effectiveReducedMotion) gyroParallax.offsetY else 0f
+
+    val ambientLux =
+      rememberAmbientLuxState(enabled = uiState.settings.ambientLightAdaptiveEnabled && !isDrawerOpen)
+    val targetDimPercent =
+      if (uiState.settings.ambientLightAdaptiveEnabled) {
+        SensorMath.computeAdaptiveDimPercent(uiState.settings.wallpaperDimPercent, ambientLux)
+      } else {
+        uiState.settings.wallpaperDimPercent
+      }
+    val effectiveDimPercent by
+      animateIntAsState(
+        targetValue = targetDimPercent,
+        animationSpec = tween(durationMillis = if (effectiveReducedMotion) 0 else 450),
+        label = "ambient_adaptive_dim",
+      )
+
+    rememberFlipToFocusEffect(
+      enabled = uiState.settings.flipToFocusEnabled && !isDrawerOpen,
+      onFaceDownChanged = { faceDown ->
+        if (faceDown) launcherHaptics.trigger(LauncherHapticEvent.TOGGLE_SWITCH)
+        onFlipToFocusChanged(faceDown)
+      },
+    )
+
+    val (_, toggleTorch) = rememberTorchState()
+    rememberShakeGestureEffect(
+      enabled = uiState.settings.shakeGestureAction != ShakeGestureAction.NONE && !isDrawerOpen,
+      onShake = {
+        launcherHaptics.trigger(LauncherHapticEvent.CONFIRM_ACTION)
+        when (uiState.settings.shakeGestureAction) {
+          ShakeGestureAction.NONE -> Unit
+          ShakeGestureAction.TOGGLE_FLASHLIGHT -> {
+            toggleTorch()
+          }
+          ShakeGestureAction.TOGGLE_FOCUS_MODE -> onToggleFocusMode()
+          ShakeGestureAction.OPEN_DRAWER_SEARCH -> onOpenDrawer(true, null)
+          ShakeGestureAction.OPEN_QUICK_CALC -> showQuickCalcDialog = true
+        }
+      },
+    )
+
+    val hasStepSensor =
+      rememberDailyStepsSensorEffect(
+        enabled = uiState.settings.stepCounterEnabled,
+        hasPermission = hasStepPermission,
+        onRawStepTotal = onRawStepSample,
+      )
+
+    val compassBarometerSnapshot =
+      rememberCompassAndBarometerState(
+        enabled = uiState.settings.compassBarometerEnabled && !isDrawerOpen && pagerState.currentPage == 2,
+        onPressureSample = onBarometerPressureSample,
+      )
+
+    val deskStandSnapshot =
+      rememberDeskStandChargingState(enabled = uiState.settings.deskClockModeEnabled && !isDrawerOpen)
+    LaunchedEffect(deskStandSnapshot.isProppedOnStand) {
+      if (!deskStandSnapshot.isProppedOnStand) {
+        dismissedAutoDeskStandSession = false
+      }
+    }
+    val showDeskClockOverlay =
+      !isDrawerOpen &&
+        (manualDeskClockOpen ||
+          (uiState.settings.deskClockModeEnabled &&
+            deskStandSnapshot.isProppedOnStand &&
+            !dismissedAutoDeskStandSession))
+
     Box(
       modifier =
         modifier
@@ -425,15 +618,13 @@ fun HomeScreen(
       contentAlignment = Alignment.TopCenter,
     ) {
       if (usesBackdropOverlay) {
-        val gyroParallax = rememberGyroscopeParallaxState(enabled = !effectiveReducedMotion)
-
         CoastalGradientOverlay(
           hourOfDay = hourOfDay,
           reducedMotion = effectiveReducedMotion,
           parallaxState = gyroParallax,
           pageParallaxProgress = pageParallaxProgress,
           customWallpaperPath = uiState.settings.customWallpaperPath,
-          wallpaperDimPercent = uiState.settings.wallpaperDimPercent,
+          wallpaperDimPercent = effectiveDimPercent,
           useSystemWallpaper = uiState.settings.useSystemWallpaper,
           coastalBackdropEnabled = uiState.settings.coastalBackdropEnabled,
         )
@@ -443,6 +634,8 @@ fun HomeScreen(
             weather = uiState.weather,
             coastalPalette = coastalPalette,
             reducedMotion = effectiveReducedMotion,
+            tiltX = shimmerTiltX,
+            tiltY = shimmerTiltY,
             modifier =
               Modifier
                 .fillMaxWidth()
@@ -501,13 +694,14 @@ fun HomeScreen(
               effectiveReducedMotion = effectiveReducedMotion,
               hapticsEnabled = hapticsEnabled,
               launcherHaptics = launcherHaptics,
+              nowPlayingController = nowPlayingController,
               onClockClick = onClockClick,
               onRefreshWeather = onRefreshWeather,
               onShowCityPicker = { showCityPicker = true },
               onOpenCalendar = onOpenCalendar,
               onExpandNotificationShade = onExpandNotificationShade,
               onOpenDrawer = onOpenDrawer,
-              onStartFocusTimer = onStartFocusTimer,
+              onStartFocusTimer = startFocusTimerWithPermission,
               onStopFocusTimer = onStopFocusTimer,
               onToggleFocusMode = onToggleFocusMode,
               onOpenIntentionDialog = { showIntentionDialog = true },
@@ -543,6 +737,7 @@ fun HomeScreen(
                     HomeFavoritesPane(
                       uiState = uiState,
                       listState = listState,
+                      gridState = gridState,
                       expandedFolderIds = expandedFolderIds,
                       hapticsEnabled = hapticsEnabled,
                       launcherHaptics = launcherHaptics,
@@ -552,6 +747,7 @@ fun HomeScreen(
                           else expandedFolderIds + folderId
                       },
                       onLaunchApp = onLaunchApp,
+                      onLaunchAppWithTimedFocus = launchAppWithTimedFocusWithPermission,
                       onOpenAppInfo = onOpenAppInfo,
                       onRenameApp = { renameTarget = it },
                       onToggleMindfulPause = onToggleMindfulPause,
@@ -561,6 +757,7 @@ fun HomeScreen(
                       onMoveFavorite = onMoveFavorite,
                       onLaunchShortcut = onLaunchShortcut,
                       onAutoCategorizeFolders = onAutoCategorizeFolders,
+                      onOpenHomeModePicker = { showHomeModeDialog = true },
                       modifier = Modifier.weight(1f).fillMaxHeight().padding(top = 12.dp),
                     )
 
@@ -581,10 +778,31 @@ fun HomeScreen(
                     launcherHaptics = launcherHaptics,
                     onOpenIntentionDialog = { showIntentionDialog = true },
                     onOpenScratchpadDialog = { showScratchpadDialog = true },
-                    onStartFocusTimer = onStartFocusTimer,
+                    onAddStickyNote = { showNewStickyNoteDialog = true },
+                    onEditStickyNote = { editingStickyNote = it },
+                    onTogglePinStickyNote = onTogglePinStickyNote,
+                    onOpenAddTaskDialog = { showAddTaskDialog = true },
+                    onToggleDailyTask = onToggleDailyTask,
+                    onDeleteDailyTask = onDeleteDailyTask,
+                    onClearCompletedTasks = onClearCompletedTasks,
+                    onStartFocusTimer = startFocusTimerWithPermission,
                     onStopFocusTimer = onStopFocusTimer,
                     onToggleFocusMode = onToggleFocusMode,
                     onLaunchApp = onLaunchApp,
+                    tiltX = shimmerTiltX,
+                    tiltY = shimmerTiltY,
+                    hasStepPermission = hasStepPermission,
+                    hasStepSensor = hasStepSensor,
+                    onRequestStepPermission = {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        stepPermissionLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
+                      } else {
+                        hasStepPermission = true
+                      }
+                    },
+                    onSelectHomeMode = onSelectHomeMode,
+                    onToggleAutoSwitchHomeMode = onToggleAutoSwitchHomeMode,
+                    onOpenBoxBreathing = { showBoxBreathingDialog = true },
                     modifier = Modifier.fillMaxSize().padding(top = 12.dp).testTag("home_page_1"),
                   )
                 }
@@ -599,6 +817,15 @@ fun HomeScreen(
                     onAutoCategorizeFolders = onAutoCategorizeFolders,
                     onLaunchApp = onLaunchApp,
                     onOpenDrawer = onOpenDrawer,
+                    onOpenQuickCalc = { showQuickCalcDialog = true },
+                    onOpenClockAlarms = onClockClick,
+                    onOpenWifiPanel = onOpenWifiPanel,
+                    tiltX = shimmerTiltX,
+                    tiltY = shimmerTiltY,
+                    compassBarometerSnapshot = compassBarometerSnapshot,
+                    onOpenDeskClock = { manualDeskClockOpen = true },
+                    onAddPinnedWidget = onAddPinnedWidget,
+                    onRemovePinnedWidget = onRemovePinnedWidget,
                     modifier = Modifier.fillMaxSize().padding(top = 12.dp).testTag("home_page_2"),
                   )
                 }
@@ -661,13 +888,14 @@ fun HomeScreen(
                       effectiveReducedMotion = effectiveReducedMotion,
                       hapticsEnabled = hapticsEnabled,
                       launcherHaptics = launcherHaptics,
+                      nowPlayingController = nowPlayingController,
                       onClockClick = onClockClick,
                       onRefreshWeather = onRefreshWeather,
                       onShowCityPicker = { showCityPicker = true },
                       onOpenCalendar = onOpenCalendar,
                       onExpandNotificationShade = onExpandNotificationShade,
                       onOpenDrawer = onOpenDrawer,
-                      onStartFocusTimer = onStartFocusTimer,
+                      onStartFocusTimer = startFocusTimerWithPermission,
                       onStopFocusTimer = onStopFocusTimer,
                       onToggleFocusMode = onToggleFocusMode,
                       onOpenIntentionDialog = { showIntentionDialog = true },
@@ -679,6 +907,7 @@ fun HomeScreen(
                     HomeFavoritesPane(
                       uiState = uiState,
                       listState = listState,
+                      gridState = gridState,
                       expandedFolderIds = expandedFolderIds,
                       hapticsEnabled = hapticsEnabled,
                       launcherHaptics = launcherHaptics,
@@ -688,6 +917,7 @@ fun HomeScreen(
                           else expandedFolderIds + folderId
                       },
                       onLaunchApp = onLaunchApp,
+                      onLaunchAppWithTimedFocus = launchAppWithTimedFocusWithPermission,
                       onOpenAppInfo = onOpenAppInfo,
                       onRenameApp = { renameTarget = it },
                       onToggleMindfulPause = onToggleMindfulPause,
@@ -697,6 +927,7 @@ fun HomeScreen(
                       onMoveFavorite = onMoveFavorite,
                       onLaunchShortcut = onLaunchShortcut,
                       onAutoCategorizeFolders = onAutoCategorizeFolders,
+                      onOpenHomeModePicker = { showHomeModeDialog = true },
                       modifier = Modifier.weight(1f).fillMaxWidth(),
                     )
                   }
@@ -718,10 +949,31 @@ fun HomeScreen(
                   launcherHaptics = launcherHaptics,
                   onOpenIntentionDialog = { showIntentionDialog = true },
                   onOpenScratchpadDialog = { showScratchpadDialog = true },
-                  onStartFocusTimer = onStartFocusTimer,
+                  onAddStickyNote = { showNewStickyNoteDialog = true },
+                  onEditStickyNote = { editingStickyNote = it },
+                  onTogglePinStickyNote = onTogglePinStickyNote,
+                  onOpenAddTaskDialog = { showAddTaskDialog = true },
+                  onToggleDailyTask = onToggleDailyTask,
+                  onDeleteDailyTask = onDeleteDailyTask,
+                  onClearCompletedTasks = onClearCompletedTasks,
+                  onStartFocusTimer = startFocusTimerWithPermission,
                   onStopFocusTimer = onStopFocusTimer,
                   onToggleFocusMode = onToggleFocusMode,
                   onLaunchApp = onLaunchApp,
+                  tiltX = shimmerTiltX,
+                  tiltY = shimmerTiltY,
+                  hasStepPermission = hasStepPermission,
+                  hasStepSensor = hasStepSensor,
+                  onRequestStepPermission = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                      stepPermissionLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
+                    } else {
+                      hasStepPermission = true
+                    }
+                  },
+                  onSelectHomeMode = onSelectHomeMode,
+                  onToggleAutoSwitchHomeMode = onToggleAutoSwitchHomeMode,
+                  onOpenBoxBreathing = { showBoxBreathingDialog = true },
                   modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp).testTag("home_page_1"),
                 )
               }
@@ -736,6 +988,15 @@ fun HomeScreen(
                   onAutoCategorizeFolders = onAutoCategorizeFolders,
                   onLaunchApp = onLaunchApp,
                   onOpenDrawer = onOpenDrawer,
+                  onOpenQuickCalc = { showQuickCalcDialog = true },
+                  onOpenClockAlarms = onClockClick,
+                  onOpenWifiPanel = onOpenWifiPanel,
+                  tiltX = shimmerTiltX,
+                  tiltY = shimmerTiltY,
+                  compassBarometerSnapshot = compassBarometerSnapshot,
+                  onOpenDeskClock = { manualDeskClockOpen = true },
+                  onAddPinnedWidget = onAddPinnedWidget,
+                  onRemovePinnedWidget = onRemovePinnedWidget,
                   modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp).testTag("home_page_2"),
                 )
               }
@@ -765,6 +1026,31 @@ fun HomeScreen(
       }
       }
     }
+
+    AnimatedVisibility(
+      visible = showDeskClockOverlay,
+      enter = fadeIn(),
+      exit = fadeOut(),
+    ) {
+      DeskStandClockOverlay(
+        formattedTime = formattedTime,
+        amPmLabel = amPmLabel,
+        formattedDate = formattedDate,
+        weather = uiState.weather,
+        batteryPercent = batteryPercentState,
+        isCharging = deskStandSnapshot.isCharging,
+        isFocusModeActive = uiState.isFocusModeActive,
+        focusTimerEndMillis = uiState.settings.focusTimerEndMillis,
+        currentTimeMillis = currentTimeMillis,
+        nextEvent = uiState.nextCalendarEvent,
+        launcherHaptics = launcherHaptics,
+        temperatureUnit = uiState.settings.temperatureUnit,
+        onDismiss = {
+          manualDeskClockOpen = false
+          dismissedAutoDeskStandSession = true
+        },
+      )
+    }
   }
 
   if (showCityPicker) {
@@ -784,10 +1070,14 @@ fun HomeScreen(
   }
 
   if (showIntentionDialog) {
+    val isWindDown = uiState.isWindDownActive
     DailyIntentionDialog(
-      currentIntention = uiState.settings.dailyIntention,
+      currentIntention =
+        if (isWindDown) uiState.settings.tomorrowPriority else uiState.settings.dailyIntention,
+      isWindDownActive = isWindDown,
       onSave = { intention ->
-        onSaveDailyIntention(intention)
+        if (isWindDown) onSaveTomorrowPriority(intention)
+        else onSaveDailyIntention(intention)
         showIntentionDialog = false
       },
       onDismiss = { showIntentionDialog = false },
@@ -802,6 +1092,47 @@ fun HomeScreen(
         showScratchpadDialog = false
       },
       onDismiss = { showScratchpadDialog = false },
+    )
+  }
+
+  val activeNoteToEdit = editingStickyNote
+  if (showNewStickyNoteDialog || activeNoteToEdit != null) {
+    StickyNoteEditorDialog(
+      existingNote = activeNoteToEdit,
+      onSave = { existingId, text, color, isPinned ->
+        onSaveStickyNote(existingId, text, color, isPinned)
+        showNewStickyNoteDialog = false
+        editingStickyNote = null
+      },
+      onDelete =
+        if (activeNoteToEdit != null) {
+          { noteId ->
+            onDeleteStickyNote(noteId)
+            editingStickyNote = null
+          }
+        } else {
+          null
+        },
+      onDismiss = {
+        showNewStickyNoteDialog = false
+        editingStickyNote = null
+      },
+    )
+  }
+
+  if (showAddTaskDialog) {
+    DailyTaskAddDialog(
+      onAddTask = { title ->
+        onAddDailyTask(title)
+        showAddTaskDialog = false
+      },
+      onDismiss = { showAddTaskDialog = false },
+    )
+  }
+
+  if (showQuickCalcDialog) {
+    QuickCalculatorDialog(
+      onDismiss = { showQuickCalcDialog = false },
     )
   }
 
@@ -833,6 +1164,52 @@ fun HomeScreen(
       onDismiss = { editingFolder = null },
     )
   }
+
+  if (showHomeModeDialog) {
+    HomeModePickerDialog(
+      effectiveMode = uiState.effectiveHomeMode,
+      manualMode = uiState.settings.activeHomeMode,
+      autoSwitchEnabled = uiState.settings.autoSwitchHomeMode,
+      onSelectMode = { mode ->
+        launcherHaptics.trigger(LauncherHapticEvent.CONFIRM_ACTION)
+        onSelectHomeMode(mode)
+      },
+      onToggleAutoSwitch = onToggleAutoSwitchHomeMode,
+      onCustomizeModeFavorites = { mode -> customizingModeFavorites = mode },
+      onDismiss = { showHomeModeDialog = false },
+    )
+  }
+
+  val modeForFavorites = customizingModeFavorites
+  if (modeForFavorites != null) {
+    val visibleByKey = remember(uiState.allVisibleApps) { uiState.allVisibleApps.associateBy { it.componentKey } }
+    val modeKeys =
+      when (modeForFavorites) {
+        HomeMode.DEFAULT -> uiState.settings.favoriteComponentKeys
+        HomeMode.DEEP_WORK -> uiState.settings.workModeFavoriteKeys
+        HomeMode.CALM -> uiState.settings.calmModeFavoriteKeys
+        HomeMode.WEEKEND -> uiState.settings.weekendModeFavoriteKeys
+      }
+    val currentModeApps = modeKeys.mapNotNull { visibleByKey[it] }
+    FavoriteAppsPickerDialog(
+      allApps = uiState.allVisibleApps,
+      currentFavorites = currentModeApps,
+      title = "${modeForFavorites.label} mode favorites",
+      subtitle = "Leave empty to inherit your regular Home favorites.",
+      onSave = { selected ->
+        onSaveModeFavorites(modeForFavorites, selected)
+        customizingModeFavorites = null
+      },
+      onDismiss = { customizingModeFavorites = null },
+    )
+  }
+
+  if (showBoxBreathingDialog) {
+    BoxBreathingModalDialog(
+      hapticsEnabled = hapticsEnabled,
+      onDismiss = { showBoxBreathingDialog = false },
+    )
+  }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -847,6 +1224,7 @@ private fun HomeHeroBlock(
   effectiveReducedMotion: Boolean,
   hapticsEnabled: Boolean,
   launcherHaptics: LauncherHaptics,
+  nowPlayingController: NowPlayingController? = null,
   onClockClick: () -> Unit,
   onRefreshWeather: () -> Unit,
   onShowCityPicker: () -> Unit,
@@ -876,7 +1254,7 @@ private fun HomeHeroBlock(
               } else if (dragY < -72f) {
                 dragY = 0f
                 launcherHaptics.trigger(LauncherHapticEvent.DRAWER_OPEN_SWIPE)
-                onOpenDrawer(false, null)
+                onOpenDrawer(true, null)
               }
             },
           )
@@ -940,7 +1318,7 @@ private fun HomeHeroBlock(
         )
         Spacer(modifier = Modifier.width(8.dp))
         Text(
-          text = "${weather.temperatureCelsius}°",
+          text = uiState.settings.temperatureUnit.formatShort(weather.temperatureCelsius),
           style =
             MaterialTheme.typography.titleMedium.copy(
               color = MaterialTheme.colorScheme.onBackground,
@@ -982,11 +1360,26 @@ private fun HomeHeroBlock(
 
     val intentionSlot: @Composable () -> Unit = {
       DailyIntentionPill(
-        intention = uiState.settings.dailyIntention,
+        intention =
+          if (uiState.isWindDownActive) uiState.settings.tomorrowPriority
+          else uiState.settings.dailyIntention,
         hapticEnabled = hapticsEnabled,
+        isWindDownActive = uiState.isWindDownActive,
         onClick = onOpenIntentionDialog,
       )
     }
+
+    val nowPlayingSlot: (@Composable () -> Unit)? =
+      if (uiState.settings.nowPlayingEnabled && nowPlayingController?.state?.isActive == true) {
+        {
+          NowPlayingGlassStrip(
+            controller = nowPlayingController,
+            launcherHaptics = launcherHaptics,
+          )
+        }
+      } else {
+        null
+      }
 
     val scratchpadSlot: @Composable () -> Unit = {
       QuickScratchpadPill(
@@ -1045,6 +1438,10 @@ private fun HomeHeroBlock(
       }
 
     if (uiState.settings.widgetStackEnabled) {
+      if (nowPlayingSlot != null) {
+        nowPlayingSlot()
+        Spacer(modifier = Modifier.height(6.dp))
+      }
       val stackedSlots =
         buildList<@Composable () -> Unit> {
           add(weatherSlot)
@@ -1059,6 +1456,10 @@ private fun HomeHeroBlock(
         reducedMotion = effectiveReducedMotion,
       )
     } else {
+      if (nowPlayingSlot != null) {
+        nowPlayingSlot()
+        Spacer(modifier = Modifier.height(6.dp))
+      }
       weatherSlot()
       if (calendarSlot != null) {
         calendarSlot()
@@ -1077,11 +1478,13 @@ private fun HomeHeroBlock(
 private fun HomeFavoritesPane(
   uiState: LauncherUiState,
   listState: LazyListState,
+  gridState: LazyGridState,
   expandedFolderIds: Set<String>,
   hapticsEnabled: Boolean,
   launcherHaptics: LauncherHaptics,
   onToggleExpandFolder: (String) -> Unit,
   onLaunchApp: (AppInfo) -> Unit,
+  onLaunchAppWithTimedFocus: (AppInfo) -> Unit,
   onOpenAppInfo: (AppInfo) -> Unit,
   onRenameApp: (AppInfo) -> Unit,
   onToggleMindfulPause: (AppInfo) -> Unit,
@@ -1091,40 +1494,88 @@ private fun HomeFavoritesPane(
   onMoveFavorite: (AppInfo, Int) -> Unit,
   onLaunchShortcut: (AppShortcutItem) -> Unit,
   onAutoCategorizeFolders: () -> Unit,
+  onOpenHomeModePicker: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  var reorderMode by remember { mutableStateOf(false) }
+  LaunchedEffect(uiState.favoriteApps.size, uiState.settings.appLayoutStyle) {
+    if (uiState.favoriteApps.size < 2 || uiState.settings.appLayoutStyle == AppLayoutStyle.GRID) {
+      reorderMode = false
+    }
+  }
+
   Column(modifier = modifier) {
     Row(
       modifier = Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-      Text(
-        text =
-          if (uiState.isFocusModeActive && uiState.settings.focusEssentialComponentKeys.isNotEmpty()) {
-            "ESSENTIALS"
-          } else {
-            stringResource(R.string.favorites_header)
-          },
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-
-      if (uiState.allVisibleApps.isNotEmpty()) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
         Text(
-          text = "AUTO-GROUP",
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.primary,
-          modifier =
-            Modifier
-              .clip(RoundedCornerShape(6.dp))
-              .clickable {
-                launcherHaptics.trigger(LauncherHapticEvent.CONFIRM_ACTION)
-                onAutoCategorizeFolders()
-              }
-              .padding(horizontal = 6.dp, vertical = 2.dp)
-              .testTag("home_auto_categorize_button"),
+          text =
+            if (uiState.isFocusModeActive && uiState.settings.focusEssentialComponentKeys.isNotEmpty()) {
+              "ESSENTIALS"
+            } else {
+              stringResource(R.string.favorites_header)
+            },
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        HomeModeSelectorPill(
+          effectiveMode = uiState.effectiveHomeMode,
+          isAutoScheduled =
+            uiState.settings.autoSwitchHomeMode && uiState.settings.activeHomeMode == HomeMode.DEFAULT,
+          isWindDownActive = uiState.isWindDownActive,
+          onClick = {
+            launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+            onOpenHomeModePicker()
+          },
+        )
+      }
+
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        if (uiState.settings.appLayoutStyle == AppLayoutStyle.LIST && uiState.favoriteApps.size >= 2) {
+          Text(
+            text = if (reorderMode) "DONE" else "REORDER",
+            style = MaterialTheme.typography.labelSmall,
+            color =
+              if (reorderMode) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier =
+              Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable {
+                  launcherHaptics.trigger(LauncherHapticEvent.TOGGLE_SWITCH)
+                  reorderMode = !reorderMode
+                }
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+                .testTag("home_reorder_favorites_button"),
+          )
+        }
+
+        if (uiState.allVisibleApps.isNotEmpty() && !reorderMode) {
+          Text(
+            text = "AUTO-GROUP",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier =
+              Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable {
+                  launcherHaptics.trigger(LauncherHapticEvent.CONFIRM_ACTION)
+                  onAutoCategorizeFolders()
+                }
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+                .testTag("home_auto_categorize_button"),
+          )
+        }
       }
     }
 
@@ -1144,6 +1595,75 @@ private fun HomeFavoritesPane(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
+        }
+        uiState.settings.appLayoutStyle == AppLayoutStyle.GRID -> {
+          LazyVerticalGrid(
+            columns = GridCells.Fixed(4),
+            state = gridState,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement =
+              if (uiState.settings.bottomAlignFavorites) Arrangement.spacedBy(10.dp, Alignment.Bottom)
+              else Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(bottom = 12.dp),
+            modifier = Modifier.fillMaxSize().testTag("home_favorites_grid"),
+          ) {
+            gridItems(
+              items = uiState.homeFolders,
+              key = { "folder_${it.folder.id}" },
+              span = { GridItemSpan(maxLineSpan) },
+              contentType = { "home_folder" },
+            ) { resolvedFolder ->
+              val folderId = resolvedFolder.folder.id
+              HomeFolderRow(
+                resolvedFolder = resolvedFolder,
+                expanded = folderId in expandedFolderIds,
+                showLabel = !uiState.settings.hideAppLabels,
+                hapticEnabled = hapticsEnabled,
+                showDailyLaunchCount = uiState.settings.showDailyLaunchCounts,
+                onToggleExpand = { onToggleExpandFolder(folderId) },
+                onLaunchApp = onLaunchApp,
+                onOpenAppInfo = onOpenAppInfo,
+                onRenameApp = onRenameApp,
+                onToggleMindfulPause = onToggleMindfulPause,
+                onEditFolder = { onEditFolder(resolvedFolder.folder) },
+                onDeleteFolder = { onDeleteFolder(folderId) },
+                shortcutsByPackage = uiState.appShortcutsByPackage,
+                onLaunchShortcut = onLaunchShortcut,
+                badgeCountsByPackage = uiState.badgeCountsByPackage,
+              )
+            }
+
+            gridItemsIndexed(
+              items = uiState.favoriteApps,
+              key = { _, app -> app.componentKey },
+              contentType = { _, _ -> "favorite_app_grid" },
+            ) { index, app ->
+              AppGridTile(
+                app = app,
+                showLabel = !uiState.settings.hideAppLabels,
+                hapticEnabled = hapticsEnabled,
+                showDailyLaunchCount = uiState.settings.showDailyLaunchCounts,
+                badgeCount = uiState.badgeCountsByPackage[app.packageName] ?: 0,
+                onTap = { onLaunchApp(app) },
+              ) { dismiss ->
+                FavoriteAppContextMenuItems(
+                  app = app,
+                  index = index,
+                  totalCount = uiState.favoriteApps.size,
+                  shortcuts = uiState.appShortcutsByPackage[app.packageName].orEmpty(),
+                  launcherHaptics = launcherHaptics,
+                  dismiss = dismiss,
+                  onOpenAppInfo = onOpenAppInfo,
+                  onMoveFavorite = onMoveFavorite,
+                  onLaunchShortcut = onLaunchShortcut,
+                  onLaunchAppWithTimedFocus = onLaunchAppWithTimedFocus,
+                  onRenameApp = onRenameApp,
+                  onToggleMindfulPause = onToggleMindfulPause,
+                  onRemoveFromFavorites = onRemoveFromFavorites,
+                )
+              }
+            }
+          }
         }
         else -> {
           LazyColumn(
@@ -1174,6 +1694,7 @@ private fun HomeFavoritesPane(
                 onDeleteFolder = { onDeleteFolder(folderId) },
                 shortcutsByPackage = uiState.appShortcutsByPackage,
                 onLaunchShortcut = onLaunchShortcut,
+                badgeCountsByPackage = uiState.badgeCountsByPackage,
               )
             }
 
@@ -1182,24 +1703,47 @@ private fun HomeFavoritesPane(
               key = { _, app -> app.componentKey },
               contentType = { _, _ -> "favorite_app" },
             ) { index, app ->
+              val shortcuts = uiState.appShortcutsByPackage[app.packageName].orEmpty()
+              val topShortcut = shortcuts.firstOrNull()
+              val swipeOnAppEnabled = uiState.settings.swipeAppShortcutsEnabled
               AppListRow(
                 app = app,
                 showLabel = !uiState.settings.hideAppLabels,
                 hapticEnabled = hapticsEnabled,
                 showDailyLaunchCount = uiState.settings.showDailyLaunchCounts,
+                badgeCount = uiState.badgeCountsByPackage[app.packageName] ?: 0,
+                reorderMode = reorderMode,
+                canMoveUp = index > 0,
+                canMoveDown = index < uiState.favoriteApps.lastIndex,
+                onMoveUp = { onMoveFavorite(app, -1) },
+                onMoveDown = { onMoveFavorite(app, +1) },
                 onTap = { onLaunchApp(app) },
                 showDivider = false,
+                swipeRightLabel = if (swipeOnAppEnabled) topShortcut?.shortLabel else null,
+                onSwipeRightAction =
+                  if (swipeOnAppEnabled && topShortcut != null) {
+                    { onLaunchShortcut(topShortcut) }
+                  } else {
+                    null
+                  },
+                onSwipeLongRightTimedFocus =
+                  if (swipeOnAppEnabled) {
+                    { onLaunchAppWithTimedFocus(app) }
+                  } else {
+                    null
+                  },
               ) { dismiss ->
                 FavoriteAppContextMenuItems(
                   app = app,
                   index = index,
                   totalCount = uiState.favoriteApps.size,
-                  shortcuts = uiState.appShortcutsByPackage[app.packageName].orEmpty(),
+                  shortcuts = shortcuts,
                   launcherHaptics = launcherHaptics,
                   dismiss = dismiss,
                   onOpenAppInfo = onOpenAppInfo,
                   onMoveFavorite = onMoveFavorite,
                   onLaunchShortcut = onLaunchShortcut,
+                  onLaunchAppWithTimedFocus = onLaunchAppWithTimedFocus,
                   onRenameApp = onRenameApp,
                   onToggleMindfulPause = onToggleMindfulPause,
                   onRemoveFromFavorites = onRemoveFromFavorites,
@@ -1224,6 +1768,7 @@ private fun FavoriteAppContextMenuItems(
   onOpenAppInfo: (AppInfo) -> Unit,
   onMoveFavorite: (AppInfo, Int) -> Unit,
   onLaunchShortcut: (AppShortcutItem) -> Unit,
+  onLaunchAppWithTimedFocus: (AppInfo) -> Unit,
   onRenameApp: (AppInfo) -> Unit,
   onToggleMindfulPause: (AppInfo) -> Unit,
   onRemoveFromFavorites: (AppInfo) -> Unit,
@@ -1237,6 +1782,17 @@ private fun FavoriteAppContextMenuItems(
       launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
       dismiss()
       onOpenAppInfo(app)
+    },
+  )
+  MinimalDropdownItem(
+    text = "Launch with 5m focus",
+    icon = {
+      Icon(Icons.Outlined.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+    },
+    onClick = {
+      launcherHaptics.trigger(LauncherHapticEvent.APP_LAUNCH)
+      dismiss()
+      onLaunchAppWithTimedFocus(app)
     },
   )
   if (index > 0) {
@@ -1341,7 +1897,7 @@ private fun HomeBottomActionBar(
               if (dragY < -54f) {
                 dragY = 0f
                 launcherHaptics.trigger(LauncherHapticEvent.DRAWER_OPEN_SWIPE)
-                onOpenDrawer(false, null)
+                onOpenDrawer(true, null)
               }
             },
           )
@@ -1351,7 +1907,7 @@ private fun HomeBottomActionBar(
     IconButton(
       onClick = {
         launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
-        onOpenDrawer(false, null)
+        onOpenDrawer(true, null)
       },
       modifier =
         Modifier

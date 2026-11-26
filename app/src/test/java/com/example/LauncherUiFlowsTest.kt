@@ -12,8 +12,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
@@ -34,6 +40,7 @@ import com.example.model.AdaptiveIconShape
 import com.example.model.AppFolder
 import com.example.model.AppIconShapeProfile
 import com.example.model.AppInfo
+import com.example.model.AppLayoutStyle
 import com.example.model.AppShortcutItem
 import com.example.model.ClockStyle
 import com.example.model.DrawerProfileFilter
@@ -829,7 +836,7 @@ class LauncherUiFlowsTest {
     composeTestRule.onNodeWithTag("frequent_app_com.cal").performClick()
     assertEquals("com.cal", launchedAppPackage)
 
-    composeTestRule.onNodeWithTag("drawer_app_list").performTouchInput { swipeDown() }
+    composeTestRule.onNodeWithTag("drawer_app_grid").performTouchInput { swipeDown() }
     composeTestRule.waitForIdle()
     assertTrue(drawerClosed)
   }
@@ -934,6 +941,7 @@ class LauncherUiFlowsTest {
               hasCompletedOnboarding = true,
               reducedMotionEnabled = true,
               autoLaunchSingleMatch = true,
+              drawerLayoutStyle = AppLayoutStyle.LIST,
               quickScratchpadText = savedScratchpad,
             ),
         )
@@ -1412,6 +1420,480 @@ class LauncherUiFlowsTest {
     composeTestRule.onNodeWithTag("weather_use_device_location_button").performClick()
     composeTestRule.waitForIdle()
     assertEquals(2, deviceLocationTriggered)
+  }
+
+  @Test
+  fun `home pages provide sticky notes pinboard, daily checklist, and quick utilities deck`() {
+    var stickyNotes by mutableStateOf(
+      listOf(
+        com.example.model.StickyNoteItem(
+          id = "n1",
+          text = "Door code 1024",
+          color = com.example.model.StickyNoteColor.AMBER,
+          isPinned = true,
+          updatedAtMillis = 100L,
+        )
+      )
+    )
+    var dailyTasks by mutableStateOf(
+      listOf(
+        com.example.model.DailyTaskItem(id = "t1", title = "Hydrate", isDone = false),
+        com.example.model.DailyTaskItem(id = "t2", title = "Stretch 5m", isDone = true),
+      )
+    )
+    var timerToolClicked = false
+    var wifiToolClicked = false
+
+    composeTestRule.setContent {
+      val uiState =
+        LauncherUiState(
+          isLoading = false,
+          allApps = listOf(sampleCalendar, sampleNotes),
+          allVisibleApps = listOf(sampleCalendar, sampleNotes),
+          favoriteApps = listOf(sampleCalendar),
+          settings =
+            LauncherSettings(
+              hasCompletedOnboarding = true,
+              reducedMotionEnabled = true,
+              stickyNotes = stickyNotes,
+              dailyTasks = dailyTasks,
+            ),
+        )
+      NeonSunsetTheme {
+        HomeScreen(
+          uiState = uiState,
+          onOpenDrawer = { _, _ -> },
+          onOpenSettings = {},
+          onClockClick = { timerToolClicked = true },
+          onRefreshWeather = {},
+          onOpenCalendar = {},
+          onExpandNotificationShade = {},
+          onTriggerGestureAction = {},
+          onStartFocusTimer = {},
+          onStopFocusTimer = {},
+          onToggleFocusMode = {},
+          onLaunchApp = {},
+          onOpenAppInfo = {},
+          onRemoveFromFavorites = {},
+          onRenameApp = { _, _ -> },
+          onToggleMindfulPause = {},
+          onSaveFolder = { _, _, _ -> },
+          onDeleteFolder = {},
+          onSaveStickyNote = { existingId, text, color, isPinned ->
+            val id = existingId ?: "n_new"
+            val updated = com.example.model.StickyNoteItem(id, text, color, isPinned, 200L)
+            stickyNotes =
+              (listOf(updated) + stickyNotes.filterNot { it.id == id })
+                .sortedByDescending { it.isPinned }
+          },
+          onDeleteStickyNote = { id -> stickyNotes = stickyNotes.filterNot { it.id == id } },
+          onTogglePinStickyNote = { id ->
+            stickyNotes = stickyNotes.map { if (it.id == id) it.copy(isPinned = !it.isPinned) else it }
+          },
+          onAddDailyTask = { title ->
+            dailyTasks = dailyTasks + com.example.model.DailyTaskItem("t_new", title, false)
+          },
+          onToggleDailyTask = { id ->
+            dailyTasks = dailyTasks.map { if (it.id == id) it.copy(isDone = !it.isDone) else it }
+          },
+          onDeleteDailyTask = { id -> dailyTasks = dailyTasks.filterNot { it.id == id } },
+          onClearCompletedTasks = { dailyTasks = dailyTasks.filterNot { it.isDone } },
+          onOpenWifiPanel = { wifiToolClicked = true },
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+
+    // Switch to Page 2 (index 1: Focus & Daily)
+    composeTestRule.onNodeWithTag("home_page_dot_1").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("page1_sticky_notes_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("Door code 1024").assertIsDisplayed()
+
+    // Create a new sticky note via dialog
+    composeTestRule.onNodeWithTag("page1_add_sticky_note_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("sticky_note_editor_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("sticky_note_input").performTextReplacement("Water plants tonight")
+    composeTestRule.onNodeWithTag("sticky_note_color_emerald").performClick()
+    composeTestRule.onNodeWithTag("sticky_note_save_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("Water plants tonight").assertIsDisplayed()
+
+    // Daily checklist: add item, toggle existing item, clear completed
+    composeTestRule.onNodeWithTag("page1_daily_tasks_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("page1_add_task_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("daily_task_add_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("daily_task_input").performTextReplacement("Send invoice")
+    composeTestRule.onNodeWithTag("daily_task_save_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("Send invoice").performScrollTo().assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("daily_task_row_t1").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertTrue(dailyTasks.first { it.id == "t1" }.isDone)
+
+    composeTestRule.onNodeWithTag("page1_clear_done_tasks_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(1, dailyTasks.size)
+    assertEquals("Send invoice", dailyTasks.single().title)
+
+    // Switch to Page 3 (index 2: Atmos & Spaces) and test Quick Utilities Deck
+    composeTestRule.onNodeWithTag("home_page_dot_2").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("page2_quick_tools_card").performScrollTo().assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("page2_tool_calc_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("quick_calc_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("quick_calc_input").performTextReplacement("20% of 150")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("quick_calc_result").assertTextEquals("30")
+    composeTestRule.onNodeWithText("Done").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("page2_tool_timer_button").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("page2_tool_wifi_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertTrue(timerToolClicked)
+    assertTrue(wifiToolClicked)
+  }
+
+  @Test
+  fun `opening main app drawer focuses search input and supports continuous grid, in-drawer toggle, and settings layout controls`() {
+    var homeLayoutStyle by mutableStateOf(AppLayoutStyle.LIST)
+    var drawerLayoutStyle by mutableStateOf(AppLayoutStyle.GRID)
+    var isDrawerOpen by mutableStateOf(false)
+    var focusSearchOnOpen by mutableStateOf(false)
+    var showSettings by mutableStateOf(false)
+    var launchedPkg: String? = null
+
+    composeTestRule.setContent {
+      val apps = listOf(sampleCalendar, sampleNotes, sampleMusic)
+      val uiState =
+        LauncherUiState(
+          isLoading = false,
+          allApps = apps,
+          allVisibleApps = apps,
+          favoriteApps = listOf(sampleCalendar, sampleNotes),
+          filteredDrawerApps = apps,
+          drawerSections =
+            apps
+              .sortedBy { it.label }
+              .groupBy { it.initialLetter }
+              .map { (ch, list) -> com.example.model.AlphabetSection(ch, list) },
+          settings =
+            LauncherSettings(
+              hasCompletedOnboarding = true,
+              reducedMotionEnabled = true,
+              appLayoutStyle = homeLayoutStyle,
+              drawerLayoutStyle = drawerLayoutStyle,
+            ),
+        )
+      NeonSunsetTheme {
+        if (showSettings) {
+          SettingsScreen(
+            uiState = uiState,
+            onBack = { showSettings = false },
+            onSelectThemeMode = {},
+            onSelectAccent = {},
+            onSelectIconShape = {},
+            onToggleCoastalBackdrop = {},
+            onSearchWeatherCities = { emptyList() },
+            onSelectWeatherLocation = {},
+            onSaveFavorites = {},
+            onSaveFolder = { _, _, _ -> },
+            onDeleteFolder = {},
+            onUnhideApp = {},
+            onToggleAlphabetIndex = {},
+            onToggleHideLabels = {},
+            onSelectSwipeLeftAction = {},
+            onSelectSwipeRightAction = {},
+            onSelectDoubleTapAction = {},
+            onToggleFocusModeManual = {},
+            onSaveFocusSchedule = { _, _, _ -> },
+            onSaveFocusEssentials = {},
+            onSelectFocusTimerDuration = {},
+            onToggleMindfulPause = {},
+            onSaveMindfulApps = {},
+            onToggleDailyLaunchCounts = {},
+            onToggleCalendarPreview = {},
+            onSelectScrollSpeed = {},
+            onToggleHapticFeedback = {},
+            onToggleReducedMotion = {},
+            onCreateDefaultHomeRoleIntent = { null },
+            onOpenHomeLauncherSettings = {},
+            onDefaultLauncherResult = {},
+            onReplayWelcomeSetup = {},
+            onResetLayout = {},
+            onSelectAppLayoutStyle = { homeLayoutStyle = it },
+            onSelectDrawerLayoutStyle = { drawerLayoutStyle = it },
+          )
+        } else {
+          Box {
+            HomeScreen(
+              uiState = uiState,
+              onOpenDrawer = { focusSearch, _ ->
+                focusSearchOnOpen = focusSearch
+                isDrawerOpen = true
+              },
+              onOpenSettings = { showSettings = true },
+              onClockClick = {},
+              onRefreshWeather = {},
+              onOpenCalendar = {},
+              onExpandNotificationShade = {},
+              onTriggerGestureAction = {},
+              onStartFocusTimer = {},
+              onStopFocusTimer = {},
+              onToggleFocusMode = {},
+              onLaunchApp = { launchedPkg = it.packageName },
+              onOpenAppInfo = {},
+              onRemoveFromFavorites = {},
+              onRenameApp = { _, _ -> },
+              onToggleMindfulPause = {},
+              onSaveFolder = { _, _, _ -> },
+              onDeleteFolder = {},
+              isDrawerOpen = isDrawerOpen,
+            )
+            AppDrawer(
+              isOpen = isDrawerOpen,
+              focusSearchOnOpen = focusSearchOnOpen,
+              initialLetter = null,
+              uiState = uiState,
+              onClose = { isDrawerOpen = false },
+              onSearchQueryChange = {},
+              onLaunchApp = {
+                launchedPkg = it.packageName
+                isDrawerOpen = false
+              },
+              onLaunchShortcut = {},
+              onDialNumber = {},
+              onOpenUrl = {},
+              onWebSearch = {},
+              onOpenAppInfo = {},
+              onToggleFavorite = {},
+              onRenameApp = { _, _ -> },
+              onHideApp = {},
+              onToggleMindfulPause = {},
+              onSelectDrawerLayoutStyle = { drawerLayoutStyle = it },
+            )
+          }
+        }
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    // Home defaults to List while App Drawer defaults to actual continuous 4-column Grid
+    composeTestRule.onNodeWithTag("favorites_list").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("home_favorites_grid").assertDoesNotExist()
+
+    // Opening main app drawer activates search input by default even in Grid mode
+    composeTestRule.onNodeWithTag("home_all_apps_button").performClick()
+    composeTestRule.waitForIdle()
+    assertTrue(focusSearchOnOpen)
+    composeTestRule.onNodeWithTag("drawer_search_input").assertIsFocused()
+    composeTestRule.onNodeWithTag("drawer_app_grid").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("app_tile_com.music").assertIsDisplayed()
+
+    // Clean single IconButton toggle switches between List and Grid inside drawer
+    composeTestRule.onNodeWithTag("drawer_layout_toggle_button").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(AppLayoutStyle.LIST, drawerLayoutStyle)
+    composeTestRule.onNodeWithTag("drawer_app_list").assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("drawer_layout_toggle_button").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(AppLayoutStyle.GRID, drawerLayoutStyle)
+    composeTestRule.onNodeWithTag("drawer_app_grid").assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("close_drawer_button").performClick()
+    composeTestRule.waitForIdle()
+
+    // Settings -> Home layout -> select Grid, and App drawer layout -> select List independently
+    composeTestRule.onNodeWithTag("settings_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_layout_row").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNode(hasText("Grid") and hasAnyAncestor(isDialog())).performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(AppLayoutStyle.GRID, homeLayoutStyle)
+
+    composeTestRule.onNodeWithTag("settings_drawer_layout_row").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNode(hasText("List") and hasAnyAncestor(isDialog())).performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(AppLayoutStyle.LIST, drawerLayoutStyle)
+
+    // Return to Home -> Favorites renders as 4-column Grid and launches apps cleanly
+    composeTestRule.onNodeWithTag("settings_back_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("home_favorites_grid").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("app_tile_com.cal").assertIsDisplayed().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals("com.cal", launchedPkg)
+
+    // Open App Drawer in List mode -> focuses search input automatically, and launches app cleanly
+    composeTestRule.onNodeWithTag("home_all_apps_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("drawer_search_input").assertIsFocused()
+    composeTestRule.onNodeWithTag("drawer_app_list").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("app_row_com.music").assertIsDisplayed().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals("com.music", launchedPkg)
+  }
+
+  @Test
+  fun `sensors and motion settings, step card, compass barometer strip, and desk clock overlay work cleanly`() {
+    var flipToFocus by mutableStateOf(false)
+    var ambientAdaptive by mutableStateOf(false)
+    var shakeAction by mutableStateOf(com.example.model.ShakeGestureAction.NONE)
+    var stepEnabled by mutableStateOf(false)
+    var deskClockAuto by mutableStateOf(false)
+    var compassBarometer by mutableStateOf(true)
+    var showSettings by mutableStateOf(false)
+
+    composeTestRule.setContent {
+      val apps = listOf(sampleCalendar, sampleNotes, sampleMusic)
+      val settings =
+        LauncherSettings(
+          hasCompletedOnboarding = true,
+          reducedMotionEnabled = true,
+          flipToFocusEnabled = flipToFocus,
+          ambientLightAdaptiveEnabled = ambientAdaptive,
+          shakeGestureAction = shakeAction,
+          stepCounterEnabled = stepEnabled,
+          compassBarometerEnabled = compassBarometer,
+          deskClockModeEnabled = deskClockAuto,
+        )
+      val uiState =
+        LauncherUiState(
+          isLoading = false,
+          allApps = apps,
+          allVisibleApps = apps,
+          favoriteApps = apps,
+          filteredDrawerApps = apps,
+          drawerSections =
+            apps
+              .sortedBy { it.label }
+              .groupBy { it.initialLetter }
+              .map { (ch, list) -> com.example.model.AlphabetSection(ch, list) },
+          settings = settings,
+          todayStepsCount = 3_420,
+        )
+
+      NeonSunsetTheme(themeMode = com.example.model.ThemeMode.DARK) {
+        if (showSettings) {
+          SettingsScreen(
+            uiState = uiState,
+            onBack = { showSettings = false },
+            onSelectThemeMode = {},
+            onSelectAccent = {},
+            onSelectIconShape = {},
+            onToggleCoastalBackdrop = {},
+            onSearchWeatherCities = { emptyList() },
+            onSelectWeatherLocation = {},
+            onSaveFavorites = {},
+            onSaveFolder = { _, _, _ -> },
+            onDeleteFolder = {},
+            onUnhideApp = {},
+            onToggleAlphabetIndex = {},
+            onToggleHideLabels = {},
+            onSelectSwipeLeftAction = {},
+            onSelectSwipeRightAction = {},
+            onSelectDoubleTapAction = {},
+            onToggleFocusModeManual = {},
+            onSaveFocusSchedule = { _, _, _ -> },
+            onSaveFocusEssentials = {},
+            onSelectFocusTimerDuration = {},
+            onToggleMindfulPause = {},
+            onSaveMindfulApps = {},
+            onToggleDailyLaunchCounts = {},
+            onToggleCalendarPreview = {},
+            onSelectScrollSpeed = {},
+            onToggleHapticFeedback = {},
+            onToggleReducedMotion = {},
+            onCreateDefaultHomeRoleIntent = { null },
+            onOpenHomeLauncherSettings = {},
+            onDefaultLauncherResult = {},
+            onReplayWelcomeSetup = {},
+            onResetLayout = {},
+            onToggleFlipToFocus = { flipToFocus = it },
+            onToggleAmbientLightAdaptive = { ambientAdaptive = it },
+            onSelectShakeGestureAction = { shakeAction = it },
+            onToggleStepCounter = { stepEnabled = it },
+            onToggleCompassBarometer = { compassBarometer = it },
+            onToggleDeskClockMode = { deskClockAuto = it },
+          )
+        } else {
+          HomeScreen(
+            uiState = uiState,
+            onOpenDrawer = { _, _ -> },
+            onOpenSettings = { showSettings = true },
+            onClockClick = {},
+            onRefreshWeather = {},
+            onOpenCalendar = {},
+            onExpandNotificationShade = {},
+            onTriggerGestureAction = {},
+            onStartFocusTimer = {},
+            onStopFocusTimer = {},
+            onToggleFocusMode = {},
+            onLaunchApp = {},
+            onOpenAppInfo = {},
+            onRemoveFromFavorites = {},
+            onRenameApp = { _, _ -> },
+            onToggleMindfulPause = {},
+            onSaveFolder = { _, _, _ -> },
+            onDeleteFolder = {},
+          )
+        }
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_button").performClick()
+    composeTestRule.waitForIdle()
+
+    // Toggle sensor features & pick shake gesture in Settings
+    composeTestRule.onNodeWithTag("flip_to_focus_switch").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("ambient_light_switch").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("desk_clock_switch").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("settings_shake_action_row").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNode(hasText("Toggle flashlight") and hasAnyAncestor(isDialog())).performClick()
+    composeTestRule.waitForIdle()
+
+    assertTrue(flipToFocus)
+    assertTrue(ambientAdaptive)
+    assertTrue(deskClockAuto)
+    assertEquals(com.example.model.ShakeGestureAction.TOGGLE_FLASHLIGHT, shakeAction)
+
+    // Enable step counter programmatically (avoiding Android Q+ system permission dialog in unit test)
+    stepEnabled = true
+    composeTestRule.onNodeWithTag("settings_back_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    // Page 2 -> Daily Step Ring card visible
+    composeTestRule.onNodeWithTag("home_page_dot_1").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("page1_steps_card").assertIsDisplayed()
+
+    // Page 3 -> Compass & Barometer telemetry strip visible + Desk Clock opens and closes cleanly
+    composeTestRule.onNodeWithTag("home_page_dot_2").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("page2_sensors_strip").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("page2_compass_tile").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("page2_barometer_tile").assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("page2_tool_desk_clock_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("desk_clock_overlay").assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("desk_clock_dismiss_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("desk_clock_overlay").assertDoesNotExist()
   }
 }
 

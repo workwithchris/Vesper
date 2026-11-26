@@ -1,13 +1,7 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
@@ -44,14 +37,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -59,6 +55,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.model.AppInfo
+import com.example.util.BoxBreathingEngine
+import com.example.util.BreathingPhase
 import com.example.util.LauncherHapticEvent
 import com.example.util.rememberLauncherHaptics
 import kotlinx.coroutines.delay
@@ -70,34 +68,33 @@ fun MindfulLaunchDialog(
   onContinueToApp: () -> Unit,
 ) {
   val launcherHaptics = rememberLauncherHaptics()
-  var remainingSeconds by remember(app.componentKey) { mutableIntStateOf(3) }
+  var remainingSeconds by remember(app.componentKey) { mutableIntStateOf(4) }
+  var elapsedMillis by remember(app.componentKey) { mutableLongStateOf(0L) }
+  var lastBreathingPhase by remember(app.componentKey) { mutableStateOf<BreathingPhase?>(null) }
 
   LaunchedEffect(app.componentKey) {
-    remainingSeconds = 3
-    while (remainingSeconds > 0) {
-      delay(1000L)
-      remainingSeconds -= 1
+    val startMs = System.currentTimeMillis()
+    while (true) {
+      val elapsed = System.currentTimeMillis() - startMs
+      elapsedMillis = elapsed
+      remainingSeconds = (4 - (elapsed / 1000L).toInt()).coerceAtLeast(0)
+      delay(40L)
     }
   }
 
-  val breathTransition = rememberInfiniteTransition(label = "mindful_breath")
-  val breathScale by
-    breathTransition.animateFloat(
-      initialValue = 0.92f,
-      targetValue = 1.14f,
-      animationSpec =
-        infiniteRepeatable(
-          animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
-          repeatMode = RepeatMode.Reverse,
-        ),
-      label = "breath_scale",
-    )
+  val breathing = remember(elapsedMillis) { BoxBreathingEngine.computePhase(elapsedMillis) }
+  LaunchedEffect(breathing.phase) {
+    if (lastBreathingPhase != null && lastBreathingPhase != breathing.phase) {
+      launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+    }
+    lastBreathingPhase = breathing.phase
+  }
 
   val accentColor = MaterialTheme.colorScheme.primary
 
   Dialog(onDismissRequest = onStayPresent) {
     Surface(
-      shape = RoundedCornerShape(12.dp),
+      shape = RoundedCornerShape(16.dp),
       color = MaterialTheme.colorScheme.surface,
       border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
       modifier = Modifier.fillMaxWidth().testTag("mindful_pause_dialog"),
@@ -107,27 +104,54 @@ fun MindfulLaunchDialog(
         horizontalAlignment = Alignment.CenterHorizontally,
       ) {
         Box(
-          modifier = Modifier.size(88.dp),
+          modifier = Modifier.size(112.dp),
           contentAlignment = Alignment.Center,
         ) {
-          Box(
-            modifier =
-              Modifier
-                .size(76.dp)
-                .scale(breathScale)
-                .clip(CircleShape)
-                .background(accentColor.copy(alpha = 0.16f)),
-          )
+          Canvas(modifier = Modifier.size(112.dp)) {
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val baseRadius = size.minDimension * 0.41f
+            val currentRadius = baseRadius * breathing.circleScale
+            drawCircle(
+              color = accentColor.copy(alpha = 0.14f),
+              radius = currentRadius,
+              center = center,
+            )
+            val startAngle =
+              when (breathing.phase) {
+                BreathingPhase.INHALE -> -90f
+                BreathingPhase.HOLD_IN -> 0f
+                BreathingPhase.EXHALE -> 90f
+                BreathingPhase.HOLD_OUT -> 180f
+              }
+            drawArc(
+              color = accentColor,
+              startAngle = startAngle,
+              sweepAngle = 90f * breathing.phaseProgress,
+              useCenter = false,
+              topLeft = Offset(center.x - currentRadius, center.y - currentRadius),
+              size = Size(currentRadius * 2f, currentRadius * 2f),
+              style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
+            )
+          }
           FramedAppIcon(
             app = app,
             frameSize = 48.dp,
           )
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         Text(
-          text = "Take a moment",
+          text = "${breathing.phase.label} · ${breathing.secondsRemainingInPhase}s",
+          style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+          color = accentColor,
+          modifier = Modifier.testTag("mindful_breath_phase_label"),
+        )
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        Text(
+          text = breathing.phase.cue,
           style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
           color = MaterialTheme.colorScheme.onSurface,
         )

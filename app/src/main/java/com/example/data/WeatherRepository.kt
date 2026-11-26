@@ -15,11 +15,13 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import com.example.model.DailyForecastDay
 import com.example.model.WeatherEffectType
 import com.example.model.WeatherInfo
 import com.example.model.WeatherLocation
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
 import java.util.Locale
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
@@ -259,9 +261,10 @@ class WeatherRepository(private val context: Context? = null) {
       val url =
         "https://api.open-meteo.com/v1/forecast?latitude=${location.latitude}&longitude=${location.longitude}" +
           "&current=temperature_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,wind_speed_10m" +
+          "&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=4" +
           "&timezone=auto"
       val body = fetchJsonLimited(url) ?: return@withContext null
-      parseOpenMeteoJson(body, locationName = location.name)
+      parseOpenMeteoJson(body, locationName = location.name, nowMillis = System.currentTimeMillis())
     }
 
   suspend fun searchCities(query: String): List<WeatherLocation> =
@@ -351,7 +354,11 @@ class WeatherRepository(private val context: Context? = null) {
       }
     }
 
-    fun parseOpenMeteoJson(jsonString: String, locationName: String = "Miami"): WeatherInfo? {
+    fun parseOpenMeteoJson(
+      jsonString: String,
+      locationName: String = "Miami",
+      nowMillis: Long = System.currentTimeMillis(),
+    ): WeatherInfo? {
       return try {
         val root = JSONObject(jsonString)
         val current = root.optJSONObject("current") ?: return null
@@ -374,6 +381,8 @@ class WeatherRepository(private val context: Context? = null) {
             precipitationMm = precipitation,
           )
 
+        val forecast = parseDailyForecast(root.optJSONObject("daily"))
+
         WeatherInfo(
           temperatureCelsius = tempC,
           apparentTemperatureCelsius = apparentC,
@@ -385,9 +394,45 @@ class WeatherRepository(private val context: Context? = null) {
           isDay = isDay,
           isLive = true,
           isRefreshing = false,
+          updatedAtMillis = nowMillis,
+          dailyForecast = forecast,
         )
       } catch (_: Exception) {
         null
+      }
+    }
+
+    private fun parseDailyForecast(daily: JSONObject?): List<DailyForecastDay> {
+      if (daily == null) return emptyList()
+      val times = daily.optJSONArray("time") ?: return emptyList()
+      val codes = daily.optJSONArray("weather_code") ?: return emptyList()
+      val maxTemps = daily.optJSONArray("temperature_2m_max") ?: return emptyList()
+      val minTemps = daily.optJSONArray("temperature_2m_min") ?: return emptyList()
+      val count = minOf(times.length(), codes.length(), maxTemps.length(), minTemps.length())
+      if (count == 0) return emptyList()
+      val startIndex = if (count >= 4) 1 else 0
+      val parser = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+      val dayFormat = SimpleDateFormat("EEE", Locale.getDefault())
+      return buildList {
+        for (i in startIndex until minOf(count, startIndex + 3)) {
+          val dateStr = times.optString(i, "")
+          val parsedDate = runCatching { parser.parse(dateStr) }.getOrNull()
+          val dayLabel =
+            if (parsedDate != null) dayFormat.format(parsedDate)
+            else if (i == 0) "Today" else "Day ${i + 1}"
+          val code = codes.optInt(i, 0)
+          val maxC = maxTemps.optDouble(i, 24.0).roundToInt()
+          val minC = minTemps.optDouble(i, 18.0).roundToInt()
+          val (fx, _) = mapWmoWeather(code, maxC, maxC, 40)
+          add(
+            DailyForecastDay(
+              dayLabel = dayLabel,
+              minTempCelsius = minC,
+              maxTempCelsius = maxC,
+              effectType = fx,
+            )
+          )
+        }
       }
     }
 

@@ -807,5 +807,219 @@ class LauncherModelsTest {
     assertEquals(12.9716, parsed?.latitude ?: 0.0, 0.0001)
     assertEquals(77.5946, parsed?.longitude ?: 0.0, 0.0001)
   }
+
+  @Test
+  fun `SettingsRepository backup roundtrips color-coded sticky notes and daily checklist tasks`() {
+    val notes =
+      listOf(
+        com.example.model.StickyNoteItem(
+          id = "note-1",
+          text = "Gate code 4821#",
+          color = com.example.model.StickyNoteColor.CYAN,
+          isPinned = true,
+          updatedAtMillis = 1_700_000_000_000L,
+        ),
+        com.example.model.StickyNoteItem(
+          id = "note-2",
+          text = "Pick up coffee beans",
+          color = com.example.model.StickyNoteColor.CORAL,
+          isPinned = false,
+          updatedAtMillis = 1_699_999_000_000L,
+        ),
+      )
+    val tasks =
+      listOf(
+        com.example.model.DailyTaskItem(id = "task-1", title = "Hydrate", isDone = true),
+        com.example.model.DailyTaskItem(id = "task-2", title = "Review PR", isDone = false),
+      )
+    val settings = LauncherSettings(stickyNotes = notes, dailyTasks = tasks)
+
+    val json = com.example.data.SettingsRepository.encodeSettingsBackupJson(settings)
+    val restored = com.example.data.SettingsRepository.decodeSettingsBackupJson(json)
+    assertNotNull(restored)
+    assertEquals(notes, restored?.stickyNotes)
+    assertEquals(tasks, restored?.dailyTasks)
+  }
+
+  @Test
+  fun `SettingsRepository backup roundtrips AppLayoutStyle between list and grid`() {
+    val defaults = LauncherSettings()
+    assertEquals(com.example.model.AppLayoutStyle.LIST, defaults.appLayoutStyle)
+    assertEquals(com.example.model.AppLayoutStyle.GRID, defaults.drawerLayoutStyle)
+
+    val customSettings =
+      LauncherSettings(
+        appLayoutStyle = com.example.model.AppLayoutStyle.GRID,
+        drawerLayoutStyle = com.example.model.AppLayoutStyle.LIST,
+      )
+    val json = com.example.data.SettingsRepository.encodeSettingsBackupJson(customSettings)
+    val restored = com.example.data.SettingsRepository.decodeSettingsBackupJson(json)
+    assertEquals(com.example.model.AppLayoutStyle.GRID, restored?.appLayoutStyle)
+    assertEquals(com.example.model.AppLayoutStyle.LIST, restored?.drawerLayoutStyle)
+  }
+
+  @Test
+  fun `SensorMath Flip-to-Focus and Desk Stand posture detection behave accurately`() {
+    assertTrue(com.example.sensors.SensorMath.isFaceDown(zGravity = -9.4f, proximityNear = true))
+    assertFalse(com.example.sensors.SensorMath.isFaceDown(zGravity = -9.4f, proximityNear = false))
+    assertFalse(com.example.sensors.SensorMath.isFaceDown(zGravity = 9.4f, proximityNear = true))
+
+    // Propped charging at desk angle -> Desk Stand active
+    assertTrue(
+      com.example.sensors.SensorMath.isDeskStandPosture(
+        gx = 0f,
+        gy = 7.2f,
+        gz = 6.6f,
+        isCharging = true,
+      )
+    )
+    // Flat on table while charging -> not a propped stand
+    assertFalse(
+      com.example.sensors.SensorMath.isDeskStandPosture(
+        gx = 0f,
+        gy = 0.2f,
+        gz = 9.75f,
+        isCharging = true,
+      )
+    )
+    // Propped but unplugged -> inactive
+    assertFalse(
+      com.example.sensors.SensorMath.isDeskStandPosture(
+        gx = 0f,
+        gy = 7.2f,
+        gz = 6.6f,
+        isCharging = false,
+      )
+    )
+  }
+
+  @Test
+  fun `SensorMath ambient dim, shake debounce, daily steps delta, compass, and barometer trend`() {
+    // Adaptive ambient light dim
+    assertEquals(58, com.example.sensors.SensorMath.computeAdaptiveDimPercent(40, 4f))
+    assertEquals(40, com.example.sensors.SensorMath.computeAdaptiveDimPercent(40, 300f))
+    assertEquals(28, com.example.sensors.SensorMath.computeAdaptiveDimPercent(40, 5_000f))
+
+    // Shake impulse & cooldown
+    assertTrue(
+      com.example.sensors.SensorMath.detectShakeImpulse(
+        ax = 26f,
+        ay = 0f,
+        az = 0f,
+        prevTriggerNs = 0L,
+        nowNs = 2_000_000_000L,
+      )
+    )
+    assertFalse(
+      com.example.sensors.SensorMath.detectShakeImpulse(
+        ax = 26f,
+        ay = 0f,
+        az = 0f,
+        prevTriggerNs = 2_000_000_000L,
+        nowNs = 2_300_000_000L,
+      )
+    )
+
+    // Step counter daily delta + mid-day reboot reset
+    assertEquals(
+      Triple("2026-11-14", 10_000, 0),
+      com.example.sensors.SensorMath.computeStepsDeltaToday(10_000, "2026-11-13", 9_000, "2026-11-14"),
+    )
+    assertEquals(
+      Triple("2026-11-14", 10_000, 1_450),
+      com.example.sensors.SensorMath.computeStepsDeltaToday(11_450, "2026-11-14", 10_000, "2026-11-14"),
+    )
+    assertEquals(
+      Triple("2026-11-14", 0, 320),
+      com.example.sensors.SensorMath.computeStepsDeltaToday(320, "2026-11-14", 10_000, "2026-11-14"),
+    )
+
+    // Cardinal direction & azimuth computation
+    assertEquals("N", com.example.sensors.SensorMath.formatCardinalDirection(358f))
+    assertEquals("NE", com.example.sensors.SensorMath.formatCardinalDirection(45f))
+    assertEquals("SW", com.example.sensors.SensorMath.formatCardinalDirection(225f))
+    val azimuth =
+      com.example.sensors.SensorMath.computeAzimuthDegrees(
+        gravity = floatArrayOf(0f, 0f, 9.81f),
+        geomagnetic = floatArrayOf(0f, 30f, -10f),
+      )
+    assertNotNull(azimuth)
+    assertEquals("N", com.example.sensors.SensorMath.formatCardinalDirection(azimuth!!))
+
+    // Barometer trend
+    assertEquals(
+      com.example.model.BarometerTrend.RISING,
+      com.example.sensors.SensorMath.classifyPressureTrend(1016.2f, 1013.0f),
+    )
+    assertEquals(
+      com.example.model.BarometerTrend.FALLING,
+      com.example.sensors.SensorMath.classifyPressureTrend(1009.5f, 1013.0f),
+    )
+    assertEquals(
+      com.example.model.BarometerTrend.STEADY,
+      com.example.sensors.SensorMath.classifyPressureTrend(1013.2f, 1013.0f),
+    )
+  }
+
+  @Test
+  fun `SettingsRepository backup roundtrips all six physical sensor preferences`() {
+    val custom =
+      LauncherSettings(
+        flipToFocusEnabled = true,
+        ambientLightAdaptiveEnabled = true,
+        weatherPhysicsShimmerEnabled = false,
+        shakeGestureAction = com.example.model.ShakeGestureAction.TOGGLE_FLASHLIGHT,
+        stepCounterEnabled = true,
+        dailyStepGoal = 10_000,
+        compassBarometerEnabled = false,
+        deskClockModeEnabled = true,
+      )
+    val json = com.example.data.SettingsRepository.encodeSettingsBackupJson(custom)
+    val restored = com.example.data.SettingsRepository.decodeSettingsBackupJson(json)
+    assertNotNull(restored)
+    assertTrue(restored!!.flipToFocusEnabled)
+    assertTrue(restored.ambientLightAdaptiveEnabled)
+    assertFalse(restored.weatherPhysicsShimmerEnabled)
+    assertEquals(com.example.model.ShakeGestureAction.TOGGLE_FLASHLIGHT, restored.shakeGestureAction)
+    assertTrue(restored.stepCounterEnabled)
+    assertEquals(10_000, restored.dailyStepGoal)
+    assertFalse(restored.compassBarometerEnabled)
+    assertTrue(restored.deskClockModeEnabled)
+  }
+
+  @Test
+  fun `SettingsRepository backup roundtrips Home Modes, Wind-Down, Now-Playing, Chimes, and Swipe Shortcuts`() {
+    val custom =
+      LauncherSettings(
+        activeHomeMode = com.example.model.HomeMode.DEEP_WORK,
+        autoSwitchHomeMode = true,
+        workModeFavoriteKeys = listOf("com.slack/Main", "com.cal/Main"),
+        calmModeFavoriteKeys = listOf("com.notes/Main"),
+        weekendModeFavoriteKeys = listOf("com.spotify/Main"),
+        windDownEnabled = true,
+        windDownStartMinutes = 21 * 60 + 30,
+        windDownEndMinutes = 6 * 60 + 30,
+        tomorrowPriority = "Ship Vesper v2.0",
+        nowPlayingEnabled = false,
+        focusChimesEnabled = false,
+        swipeAppShortcutsEnabled = false,
+      )
+    val json = com.example.data.SettingsRepository.encodeSettingsBackupJson(custom)
+    val restored = com.example.data.SettingsRepository.decodeSettingsBackupJson(json)
+    assertNotNull(restored)
+    assertEquals(com.example.model.HomeMode.DEEP_WORK, restored!!.activeHomeMode)
+    assertTrue(restored.autoSwitchHomeMode)
+    assertEquals(custom.workModeFavoriteKeys, restored.workModeFavoriteKeys)
+    assertEquals(custom.calmModeFavoriteKeys, restored.calmModeFavoriteKeys)
+    assertEquals(custom.weekendModeFavoriteKeys, restored.weekendModeFavoriteKeys)
+    assertTrue(restored.windDownEnabled)
+    assertEquals(21 * 60 + 30, restored.windDownStartMinutes)
+    assertEquals(6 * 60 + 30, restored.windDownEndMinutes)
+    assertEquals("Ship Vesper v2.0", restored.tomorrowPriority)
+    assertFalse(restored.nowPlayingEnabled)
+    assertFalse(restored.focusChimesEnabled)
+    assertFalse(restored.swipeAppShortcutsEnabled)
+  }
 }
+
 

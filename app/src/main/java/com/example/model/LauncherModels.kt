@@ -92,6 +92,44 @@ enum class HomeGestureAction(val label: String) {
   }
 }
 
+enum class ShakeGestureAction(val label: String) {
+  NONE("Off"),
+  TOGGLE_FLASHLIGHT("Toggle flashlight"),
+  TOGGLE_FOCUS_MODE("Toggle Focus mode"),
+  OPEN_DRAWER_SEARCH("Quick search"),
+  OPEN_QUICK_CALC("Quick calculator");
+
+  companion object {
+    fun fromName(
+      name: String?,
+      default: ShakeGestureAction = NONE,
+    ): ShakeGestureAction = entries.firstOrNull { it.name == name } ?: default
+  }
+}
+
+enum class BarometerTrend(val label: String) {
+  STEADY("Steady"),
+  RISING("Rising"),
+  FALLING("Falling"),
+}
+
+enum class HomeMode(
+  val label: String,
+  val subtitle: String,
+  val accentOverride: AccentOption?,
+  val enablesFocusShield: Boolean,
+) {
+  DEFAULT("Default", "Your regular home setup", null, false),
+  DEEP_WORK("Work", "Focus shield & work apps", AccentOption.BLUE, true),
+  CALM("Calm", "Minimal distractions", AccentOption.EMERALD, false),
+  WEEKEND("Weekend", "Leisure & personal apps", AccentOption.ORANGE, false);
+
+  companion object {
+    fun fromName(name: String?): HomeMode =
+      entries.firstOrNull { it.name == name } ?: DEFAULT
+  }
+}
+
 enum class ThemeMode(val label: String) {
   SYSTEM("System"),
   DARK("Dark"),
@@ -157,6 +195,66 @@ enum class ClockStyle(val label: String) {
   companion object {
     fun fromName(name: String?): ClockStyle =
       entries.firstOrNull { it.name == name } ?: NEON_HORIZON
+  }
+}
+
+enum class ClockFormatPreference(val label: String) {
+  SYSTEM("System"),
+  HOUR_12("12-hour"),
+  HOUR_24("24-hour");
+
+  companion object {
+    fun fromName(name: String?): ClockFormatPreference =
+      entries.firstOrNull { it.name == name } ?: SYSTEM
+  }
+}
+
+enum class TemperatureUnit(val label: String, val symbol: String) {
+  CELSIUS("Celsius (°C)", "°C"),
+  FAHRENHEIT("Fahrenheit (°F)", "°F");
+
+  fun convert(celsius: Int): Int =
+    when (this) {
+      CELSIUS -> celsius
+      FAHRENHEIT -> ((celsius * 9.0 / 5.0) + 32.0).toInt()
+    }
+
+  fun formatShort(celsius: Int): String = "${convert(celsius)}°"
+
+  fun formatWithUnit(celsius: Int): String = "${convert(celsius)}$symbol"
+
+  companion object {
+    fun fromName(name: String?): TemperatureUnit =
+      entries.firstOrNull { it.name == name } ?: CELSIUS
+  }
+}
+
+@Immutable
+data class DailyForecastDay(
+  val dayLabel: String,
+  val minTempCelsius: Int,
+  val maxTempCelsius: Int,
+  val effectType: WeatherEffectType,
+)
+
+@Immutable
+data class SettingsSearchTarget(
+  val id: String,
+  val title: String,
+  val subtitle: String,
+  val sectionKey: String,
+  val keywords: List<String>,
+)
+
+enum class AppLayoutStyle(val label: String) {
+  LIST("List"),
+  GRID("Grid");
+
+  companion object {
+    fun fromName(
+      name: String?,
+      default: AppLayoutStyle = LIST,
+    ): AppLayoutStyle = entries.firstOrNull { it.name == name } ?: default
   }
 }
 
@@ -238,6 +336,8 @@ data class LauncherSettings(
   val coastalBackdropEnabled: Boolean = true,
   val alphabetIndexEnabled: Boolean = true,
   val hideAppLabels: Boolean = false,
+  val appLayoutStyle: AppLayoutStyle = AppLayoutStyle.LIST,
+  val drawerLayoutStyle: AppLayoutStyle = AppLayoutStyle.GRID,
   val scrollSpeed: ScrollSpeed = ScrollSpeed.NORMAL,
   val hapticFeedbackEnabled: Boolean = true,
   val favoriteComponentKeys: List<String> = emptyList(),
@@ -277,6 +377,31 @@ data class LauncherSettings(
   val quickScratchpadText: String = "",
   val stickyNotes: List<StickyNoteItem> = emptyList(),
   val dailyTasks: List<DailyTaskItem> = emptyList(),
+  val flipToFocusEnabled: Boolean = false,
+  val ambientLightAdaptiveEnabled: Boolean = false,
+  val weatherPhysicsShimmerEnabled: Boolean = true,
+  val shakeGestureAction: ShakeGestureAction = ShakeGestureAction.NONE,
+  val stepCounterEnabled: Boolean = false,
+  val dailyStepGoal: Int = 8_000,
+  val compassBarometerEnabled: Boolean = true,
+  val deskClockModeEnabled: Boolean = false,
+  val activeHomeMode: HomeMode = HomeMode.DEFAULT,
+  val autoSwitchHomeMode: Boolean = false,
+  val workModeFavoriteKeys: List<String> = emptyList(),
+  val calmModeFavoriteKeys: List<String> = emptyList(),
+  val weekendModeFavoriteKeys: List<String> = emptyList(),
+  val windDownEnabled: Boolean = false,
+  val windDownStartMinutes: Int = 22 * 60,
+  val windDownEndMinutes: Int = 6 * 60,
+  val tomorrowPriority: String = "",
+  val nowPlayingEnabled: Boolean = true,
+  val focusChimesEnabled: Boolean = true,
+  val swipeAppShortcutsEnabled: Boolean = true,
+  val clockFormat: ClockFormatPreference = ClockFormatPreference.SYSTEM,
+  val temperatureUnit: TemperatureUnit = TemperatureUnit.CELSIUS,
+  val notificationBadgesEnabled: Boolean = true,
+  val selectedIconPackPackage: String? = null,
+  val pinnedWidgetIds: List<Int> = emptyList(),
 )
 
 @Immutable
@@ -305,6 +430,8 @@ data class WeatherInfo(
   val isDay: Boolean = true,
   val isLive: Boolean = false,
   val isRefreshing: Boolean = false,
+  val updatedAtMillis: Long = 0L,
+  val dailyForecast: List<DailyForecastDay> = emptyList(),
 )
 
 @Immutable
@@ -348,6 +475,14 @@ data class LauncherUiState(
   val appShortcutsByPackage: Map<String, List<AppShortcutItem>> = emptyMap(),
   val isDetectingLocation: Boolean = false,
   val locationStatusMessage: String? = null,
+  val todayStepsCount: Int = 0,
+  val isFlipToFocusActive: Boolean = false,
+  val barometerTrend: BarometerTrend = BarometerTrend.STEADY,
+  val effectiveHomeMode: HomeMode = HomeMode.DEFAULT,
+  val isWindDownActive: Boolean = false,
+  val badgeCountsByPackage: Map<String, Int> = emptyMap(),
+  val matchedSettingsTargets: List<SettingsSearchTarget> = emptyList(),
+  val availableIconPacks: List<com.example.data.IconPackInfo> = emptyList(),
 )
 
 enum class LauncherDestination {

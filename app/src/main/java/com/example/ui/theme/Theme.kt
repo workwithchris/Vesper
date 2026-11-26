@@ -20,6 +20,16 @@ val LocalAccentOption = staticCompositionLocalOf { AccentOption.EMERALD }
 val LocalAdaptiveIconShape = staticCompositionLocalOf { AdaptiveIconShape.SYSTEM }
 val LocalRespectIndividualShapes = staticCompositionLocalOf { true }
 val LocalLauncherIsDark = staticCompositionLocalOf { true }
+val LocalWindDownActive = staticCompositionLocalOf { false }
+
+// Low-stimulation Evening Wind-Down Sanctuary palette (warm dusk charcoal + muted sand)
+private val WindDownBackground = Color(0xFF0A090B)
+private val WindDownSurface = Color(0xFF131114)
+private val WindDownSurfaceElevated = Color(0xFF1B181C)
+private val WindDownPrimary = Color(0xFFCBB89D)
+private val WindDownTextPrimary = Color(0xFFE0D9D0)
+private val WindDownTextSecondary = Color(0xFF9C948B)
+private val WindDownOutline = Color(0xFF2B262C)
 
 // Vercel / Geist sharper architectural corner geometry
 private val LauncherShapes =
@@ -34,7 +44,28 @@ private val LauncherShapes =
 fun colorSchemeForAccent(
   accentOption: AccentOption,
   isDark: Boolean = true,
+  windDownActive: Boolean = false,
 ): ColorScheme {
+  if (windDownActive) {
+    return darkColorScheme(
+      primary = WindDownPrimary,
+      onPrimary = WindDownBackground,
+      primaryContainer = WindDownPrimary.copy(alpha = 0.14f),
+      onPrimaryContainer = WindDownTextPrimary,
+      secondary = WindDownPrimary,
+      onSecondary = WindDownBackground,
+      background = WindDownBackground,
+      onBackground = WindDownTextPrimary,
+      surface = WindDownSurface,
+      onSurface = WindDownTextPrimary,
+      surfaceVariant = WindDownSurfaceElevated,
+      onSurfaceVariant = WindDownTextSecondary,
+      outline = WindDownOutline,
+      outlineVariant = WindDownOutline,
+      error = Color(0xFFD17A7A),
+      onError = WindDownBackground,
+    )
+  }
   val primary = accentOption.resolvedPrimary(isDark)
   return if (isDark) {
     darkColorScheme(
@@ -83,21 +114,32 @@ fun NeonSunsetTheme(
   themeMode: ThemeMode = ThemeMode.DARK,
   iconShape: AdaptiveIconShape = AdaptiveIconShape.SYSTEM,
   respectIndividualIconShapes: Boolean = true,
+  windDownActive: Boolean = false,
   content: @Composable () -> Unit,
 ) {
   val systemDark = isSystemInDarkTheme()
   val isDark =
-    when (themeMode) {
-      ThemeMode.SYSTEM -> systemDark
-      ThemeMode.DARK -> true
-      ThemeMode.LIGHT -> false
+    if (windDownActive) {
+      true
+    } else {
+      when (themeMode) {
+        ThemeMode.SYSTEM -> systemDark
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+      }
     }
-  val colorScheme = colorSchemeForAccent(accentOption = accentOption, isDark = isDark)
+  val colorScheme =
+    colorSchemeForAccent(
+      accentOption = accentOption,
+      isDark = isDark,
+      windDownActive = windDownActive,
+    )
   CompositionLocalProvider(
     LocalAccentOption provides accentOption,
     LocalAdaptiveIconShape provides iconShape,
     LocalRespectIndividualShapes provides respectIndividualIconShapes,
     LocalLauncherIsDark provides isDark,
+    LocalWindDownActive provides windDownActive,
   ) {
     MaterialTheme(
       colorScheme = colorScheme,

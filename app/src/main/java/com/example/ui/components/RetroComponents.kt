@@ -10,6 +10,7 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -35,11 +36,13 @@ import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Android
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -51,6 +54,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,8 +74,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -225,6 +234,391 @@ fun AppListRow(
   horizontalGap: Dp = 12.dp,
   showDivider: Boolean = false,
   showDailyLaunchCount: Boolean = false,
+  badgeCount: Int = 0,
+  reorderMode: Boolean = false,
+  canMoveUp: Boolean = false,
+  canMoveDown: Boolean = false,
+  onMoveUp: (() -> Unit)? = null,
+  onMoveDown: (() -> Unit)? = null,
+  adaptiveShape: AdaptiveIconShape = LocalAdaptiveIconShape.current,
+  swipeRightLabel: String? = null,
+  onSwipeRightAction: (() -> Unit)? = null,
+  onSwipeLongRightTimedFocus: (() -> Unit)? = null,
+  menuContent: @Composable (dismiss: () -> Unit) -> Unit,
+) {
+  var menuExpanded by remember { mutableStateOf(false) }
+  val interactionSource = remember { MutableInteractionSource() }
+  val isPressed by interactionSource.collectIsPressedAsState()
+  val coroutineScope = rememberCoroutineScope()
+  val launcherHaptics = rememberLauncherHaptics(hapticEnabled)
+  val density = LocalDensity.current
+
+  val pressScale = remember { Animatable(1f) }
+  val tapBounceScale = remember { Animatable(1f) }
+  val swipeOffsetPx = remember { Animatable(0f) }
+  val swipeEnabled = !reorderMode && (onSwipeRightAction != null || onSwipeLongRightTimedFocus != null)
+  val shortThresholdPx = with(density) { 64.dp.toPx() }
+  val longThresholdPx = with(density) { 132.dp.toPx() }
+  val maxSlidePx = with(density) { 164.dp.toPx() }
+  var crossedShort by remember { mutableStateOf(false) }
+  var crossedLong by remember { mutableStateOf(false) }
+
+  LaunchedEffect(isPressed) {
+    if (isPressed) {
+      pressScale.animateTo(
+        targetValue = 0.92f,
+        animationSpec =
+          spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessHigh,
+          ),
+      )
+    } else {
+      pressScale.animateTo(
+        targetValue = 1f,
+        animationSpec =
+          spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+          ),
+      )
+    }
+  }
+
+  val swipeGestureModifier =
+    if (swipeEnabled) {
+      Modifier.pointerInput(app.componentKey, swipeRightLabel, onSwipeRightAction, onSwipeLongRightTimedFocus) {
+        detectHorizontalDragGestures(
+          onHorizontalDrag = { change, dragAmount ->
+            val next = (swipeOffsetPx.value + dragAmount).coerceIn(0f, maxSlidePx)
+            // Only consume rightward gestures or active rebound so left-swipe still paginates Home
+            if (dragAmount > 0f || swipeOffsetPx.value > 0f) {
+              change.consume()
+              coroutineScope.launch { swipeOffsetPx.snapTo(next) }
+              val nowLong = onSwipeLongRightTimedFocus != null && next >= longThresholdPx
+              val nowShort = next >= shortThresholdPx
+              if (nowLong && !crossedLong) {
+                crossedLong = true
+                launcherHaptics.trigger(LauncherHapticEvent.CONFIRM_ACTION)
+              } else if (nowShort && !crossedShort) {
+                crossedShort = true
+                launcherHaptics.trigger(LauncherHapticEvent.SCRUBBER_TICK)
+              } else if (!nowShort) {
+                crossedShort = false
+                crossedLong = false
+              }
+            }
+          },
+          onDragEnd = {
+            val finalOffset = swipeOffsetPx.value
+            crossedShort = false
+            crossedLong = false
+            coroutineScope.launch {
+              swipeOffsetPx.animateTo(
+                targetValue = 0f,
+                animationSpec =
+                  spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium,
+                  ),
+              )
+            }
+            when {
+              finalOffset >= longThresholdPx && onSwipeLongRightTimedFocus != null -> {
+                launcherHaptics.trigger(LauncherHapticEvent.APP_LAUNCH)
+                onSwipeLongRightTimedFocus()
+              }
+              finalOffset >= shortThresholdPx -> {
+                launcherHaptics.trigger(LauncherHapticEvent.APP_LAUNCH)
+                (onSwipeRightAction ?: onSwipeLongRightTimedFocus)?.invoke()
+              }
+            }
+          },
+          onDragCancel = {
+            crossedShort = false
+            crossedLong = false
+            coroutineScope.launch { swipeOffsetPx.animateTo(0f) }
+          },
+        )
+      }
+    } else {
+      Modifier
+    }
+
+  Box(modifier = modifier.fillMaxWidth()) {
+    if (swipeEnabled && swipeOffsetPx.value > 6f) {
+      val isLongZone =
+        (onSwipeRightAction == null && onSwipeLongRightTimedFocus != null) ||
+          (onSwipeLongRightTimedFocus != null && swipeOffsetPx.value >= longThresholdPx)
+      val revealLabel =
+        if (isLongZone) "5m Focus" else (swipeRightLabel ?: "Quick launch")
+      val revealReady = swipeOffsetPx.value >= shortThresholdPx
+      Surface(
+        shape = RoundedCornerShape(10.dp),
+        color =
+          if (revealReady) MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
+          else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+        border =
+          BorderStroke(
+            width = 1.dp,
+            color =
+              if (revealReady) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+              else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+          ),
+        modifier =
+          Modifier
+            .align(Alignment.CenterStart)
+            .padding(vertical = 2.dp)
+            .testTag("swipe_reveal_${app.packageName}"),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+          Icon(
+            imageVector = if (isLongZone) Icons.Outlined.Timer else Icons.Outlined.Bolt,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(14.dp),
+          )
+          Text(
+            text = revealLabel,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+    }
+
+    val accessibilityActions =
+      remember(swipeRightLabel, onSwipeRightAction, onSwipeLongRightTimedFocus) {
+        buildList {
+          if (onSwipeRightAction != null) {
+            add(
+              CustomAccessibilityAction(label = swipeRightLabel ?: "Quick launch shortcut") {
+                onSwipeRightAction()
+                true
+              }
+            )
+          }
+          if (onSwipeLongRightTimedFocus != null) {
+            add(
+              CustomAccessibilityAction(label = "Launch with 5 minute focus timer") {
+                onSwipeLongRightTimedFocus()
+                true
+              }
+            )
+          }
+        }
+      }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+      Row(
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .then(swipeGestureModifier)
+            .graphicsLayer { translationX = swipeOffsetPx.value }
+            .clip(RoundedCornerShape(10.dp))
+            .semantics {
+              if (accessibilityActions.isNotEmpty()) {
+                customActions = accessibilityActions
+              }
+            }
+            .combinedClickable(
+              interactionSource = interactionSource,
+              indication = LocalIndication.current,
+              enabled = !reorderMode,
+              onClick = {
+                launcherHaptics.trigger(LauncherHapticEvent.APP_LAUNCH)
+                coroutineScope.launch {
+                  tapBounceScale.snapTo(0.91f)
+                  tapBounceScale.animateTo(
+                    targetValue = 1.0f,
+                    animationSpec =
+                      spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                      ),
+                  )
+                }
+                onTap()
+              },
+              onLongClick = {
+                launcherHaptics.trigger(LauncherHapticEvent.LONG_PRESS)
+                menuExpanded = true
+              },
+            )
+            .padding(vertical = verticalPadding, horizontal = 4.dp)
+            .testTag("app_row_${app.packageName}"),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Box(contentAlignment = Alignment.TopEnd) {
+          FramedAppIcon(
+            app = app,
+            frameSize = iconSize,
+            adaptiveShape = adaptiveShape,
+            modifier =
+              Modifier.graphicsLayer {
+                val combinedScale = pressScale.value * tapBounceScale.value
+                scaleX = combinedScale
+                scaleY = combinedScale
+              },
+          )
+          if (badgeCount > 0) {
+            UnreadBadgePill(
+              count = badgeCount,
+              modifier = Modifier.testTag("unread_badge_${app.packageName}"),
+            )
+          }
+        }
+
+        if (showLabel) {
+          Spacer(modifier = Modifier.width(horizontalGap))
+          Text(
+            text = app.label,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+          )
+
+          if (reorderMode) {
+            IconButton(
+              onClick = {
+                launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+                onMoveUp?.invoke()
+              },
+              enabled = canMoveUp,
+              modifier =
+                Modifier
+                  .minimumInteractiveComponentSize()
+                  .testTag("reorder_up_${app.packageName}"),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.KeyboardArrowUp,
+                contentDescription = "Move ${app.label} up",
+                tint =
+                  if (canMoveUp) MaterialTheme.colorScheme.primary
+                  else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+              )
+            }
+            IconButton(
+              onClick = {
+                launcherHaptics.trigger(LauncherHapticEvent.SUBTLE_TAP)
+                onMoveDown?.invoke()
+              },
+              enabled = canMoveDown,
+              modifier =
+                Modifier
+                  .minimumInteractiveComponentSize()
+                  .testTag("reorder_down_${app.packageName}"),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.KeyboardArrowDown,
+                contentDescription = "Move ${app.label} down",
+                tint =
+                  if (canMoveDown) MaterialTheme.colorScheme.primary
+                  else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+              )
+            }
+          } else {
+            if (app.isWorkProfile) {
+              Spacer(modifier = Modifier.width(8.dp))
+              Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline),
+              ) {
+                Text(
+                  text = "WORK",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp).testTag("work_badge_${app.packageName}"),
+                )
+              }
+            }
+
+            if (showDailyLaunchCount && app.dailyLaunchCount > 0) {
+              Spacer(modifier = Modifier.width(8.dp))
+              Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline),
+              ) {
+                Text(
+                  text = "${app.dailyLaunchCount}×",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp).testTag("launch_count_${app.packageName}"),
+                )
+              }
+            }
+          }
+        }
+      }
+
+      if (showDivider) {
+        HorizontalDivider(
+          color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+          thickness = 0.8.dp,
+        )
+      }
+    }
+
+    DropdownMenu(
+      expanded = menuExpanded,
+      onDismissRequest = { menuExpanded = false },
+      modifier =
+        Modifier
+          .background(MaterialTheme.colorScheme.surface)
+          .border(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outline,
+            shape = RoundedCornerShape(10.dp),
+          ),
+    ) {
+      menuContent { menuExpanded = false }
+    }
+  }
+}
+
+@Composable
+fun UnreadBadgePill(
+  count: Int,
+  modifier: Modifier = Modifier,
+) {
+  val label = if (count > 9) "9+" else count.toString()
+  Surface(
+    shape = CircleShape,
+    color = MaterialTheme.colorScheme.primary,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.background),
+    modifier = modifier,
+  ) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+      color = MaterialTheme.colorScheme.onPrimary,
+      modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp),
+    )
+  }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun AppGridTile(
+  app: AppInfo,
+  showLabel: Boolean,
+  hapticEnabled: Boolean,
+  onTap: () -> Unit,
+  modifier: Modifier = Modifier,
+  iconSize: Dp = 44.dp,
+  showDailyLaunchCount: Boolean = false,
+  badgeCount: Int = 0,
   adaptiveShape: AdaptiveIconShape = LocalAdaptiveIconShape.current,
   menuContent: @Composable (dismiss: () -> Unit) -> Unit,
 ) {
@@ -259,40 +653,42 @@ fun AppListRow(
     }
   }
 
-  Box(modifier = modifier.fillMaxWidth()) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-      Row(
-        modifier =
-          Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .combinedClickable(
-              interactionSource = interactionSource,
-              indication = LocalIndication.current,
-              onClick = {
-                launcherHaptics.trigger(LauncherHapticEvent.APP_LAUNCH)
-                coroutineScope.launch {
-                  tapBounceScale.snapTo(0.91f)
-                  tapBounceScale.animateTo(
-                    targetValue = 1.0f,
-                    animationSpec =
-                      spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMediumLow,
-                      ),
-                  )
-                }
-                onTap()
-              },
-              onLongClick = {
-                launcherHaptics.trigger(LauncherHapticEvent.LONG_PRESS)
-                menuExpanded = true
-              },
-            )
-            .padding(vertical = verticalPadding, horizontal = 4.dp)
-            .testTag("app_row_${app.packageName}"),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
+  Box(modifier = modifier) {
+    Column(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(12.dp))
+          .combinedClickable(
+            interactionSource = interactionSource,
+            indication = LocalIndication.current,
+            onClick = {
+              launcherHaptics.trigger(LauncherHapticEvent.APP_LAUNCH)
+              coroutineScope.launch {
+                tapBounceScale.snapTo(0.91f)
+                tapBounceScale.animateTo(
+                  targetValue = 1.0f,
+                  animationSpec =
+                    spring(
+                      dampingRatio = Spring.DampingRatioMediumBouncy,
+                      stiffness = Spring.StiffnessMediumLow,
+                    ),
+                )
+              }
+              onTap()
+            },
+            onLongClick = {
+              launcherHaptics.trigger(LauncherHapticEvent.LONG_PRESS)
+              menuExpanded = true
+            },
+          )
+          .minimumInteractiveComponentSize()
+          .padding(horizontal = 4.dp, vertical = 8.dp)
+          .testTag("app_tile_${app.packageName}"),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.Center,
+    ) {
+      Box(contentAlignment = Alignment.TopEnd) {
         FramedAppIcon(
           app = app,
           frameSize = iconSize,
@@ -304,56 +700,56 @@ fun AppListRow(
               scaleY = combinedScale
             },
         )
-
-        if (showLabel) {
-          Spacer(modifier = Modifier.width(horizontalGap))
-          Text(
-            text = app.label,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onBackground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
+        if (badgeCount > 0) {
+          UnreadBadgePill(
+            count = badgeCount,
+            modifier = Modifier.testTag("unread_badge_${app.packageName}"),
           )
-
-          if (app.isWorkProfile) {
-            Spacer(modifier = Modifier.width(8.dp))
-            Surface(
-              shape = RoundedCornerShape(6.dp),
-              color = MaterialTheme.colorScheme.surfaceVariant,
-              border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline),
-            ) {
-              Text(
-                text = "WORK",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp).testTag("work_badge_${app.packageName}"),
-              )
-            }
+        } else if (showDailyLaunchCount && app.dailyLaunchCount > 0) {
+          Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline),
+          ) {
+            Text(
+              text = "${app.dailyLaunchCount}×",
+              style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+              color = MaterialTheme.colorScheme.primary,
+              modifier =
+                Modifier
+                  .padding(horizontal = 4.dp, vertical = 1.dp)
+                  .testTag("launch_count_${app.packageName}"),
+            )
           }
-
-          if (showDailyLaunchCount && app.dailyLaunchCount > 0) {
-            Spacer(modifier = Modifier.width(8.dp))
-            Surface(
-              shape = RoundedCornerShape(6.dp),
-              color = MaterialTheme.colorScheme.surface,
-              border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline),
-            ) {
-              Text(
-                text = "${app.dailyLaunchCount}×",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp).testTag("launch_count_${app.packageName}"),
-              )
-            }
+        } else if (app.isWorkProfile) {
+          Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline),
+          ) {
+            Text(
+              text = "W",
+              style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+              color = MaterialTheme.colorScheme.primary,
+              modifier =
+                Modifier
+                  .padding(horizontal = 4.dp, vertical = 1.dp)
+                  .testTag("work_badge_${app.packageName}"),
+            )
           }
         }
       }
 
-      if (showDivider) {
-        HorizontalDivider(
-          color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
-          thickness = 0.8.dp,
+      if (showLabel) {
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+          text = app.label,
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.onBackground,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          textAlign = TextAlign.Center,
+          modifier = Modifier.fillMaxWidth(),
         )
       }
     }
@@ -482,6 +878,8 @@ fun FavoriteAppsPickerDialog(
   currentFavorites: List<AppInfo>,
   onSave: (List<AppInfo>) -> Unit,
   onDismiss: () -> Unit,
+  title: String = "Favorite apps",
+  subtitle: String = "Reorder selected favorites or add more apps below.",
 ) {
   val launcherHaptics = rememberLauncherHaptics()
   var filterQuery by remember { mutableStateOf("") }
@@ -511,13 +909,13 @@ fun FavoriteAppsPickerDialog(
     ) {
       Column(modifier = Modifier.padding(18.dp)) {
         Text(
-          text = "Favorite apps",
+          text = title,
           style = MaterialTheme.typography.titleLarge,
           color = MaterialTheme.colorScheme.onSurface,
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-          text = "Reorder selected favorites or add more apps below.",
+          text = subtitle,
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

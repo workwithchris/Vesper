@@ -13,10 +13,19 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AccentOption
 import com.example.model.AdaptiveIconShape
 import com.example.model.AppFolder
+import com.example.model.AppLayoutStyle
+import com.example.model.ClockFormatPreference
 import com.example.model.ClockStyle
+import com.example.model.DailyForecastDay
+import com.example.model.DailyTaskItem
 import com.example.model.HomeGestureAction
+import com.example.model.HomeMode
 import com.example.model.LauncherSettings
 import com.example.model.ScrollSpeed
+import com.example.model.ShakeGestureAction
+import com.example.model.StickyNoteColor
+import com.example.model.StickyNoteItem
+import com.example.model.TemperatureUnit
 import com.example.model.ThemeMode
 import com.example.model.TimeOfDayBucket
 import com.example.model.WeatherEffectType
@@ -48,6 +57,8 @@ class SettingsRepository(private val context: Context) {
     val COASTAL_BACKDROP = booleanPreferencesKey("coastal_backdrop_enabled")
     val ALPHABET_INDEX = booleanPreferencesKey("alphabet_index_enabled")
     val HIDE_LABELS = booleanPreferencesKey("hide_app_labels")
+    val APP_LAYOUT_STYLE = stringPreferencesKey("app_layout_style")
+    val DRAWER_LAYOUT_STYLE = stringPreferencesKey("drawer_layout_style")
     val SCROLL_SPEED = stringPreferencesKey("scroll_speed")
     val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback_enabled")
     val FAVORITE_KEYS = stringPreferencesKey("favorite_component_keys")
@@ -94,8 +105,40 @@ class SettingsRepository(private val context: Context) {
     val LEFT_HANDED_SCRUBBER = booleanPreferencesKey("left_handed_scrubber")
     val LOCK_HIDDEN_APPS = booleanPreferencesKey("lock_hidden_apps")
     val QUICK_SCRATCHPAD_TEXT = stringPreferencesKey("quick_scratchpad_text")
+    val STICKY_NOTES_JSON = stringPreferencesKey("sticky_notes_json")
+    val DAILY_TASKS_JSON = stringPreferencesKey("daily_tasks_json")
     val CONTEXTUAL_LAUNCH_COUNTS_JSON = stringPreferencesKey("contextual_launch_counts_json")
     val RESPECT_INDIVIDUAL_SHAPES = booleanPreferencesKey("respect_individual_icon_shapes")
+    val FLIP_TO_FOCUS_ENABLED = booleanPreferencesKey("flip_to_focus_enabled")
+    val AMBIENT_LIGHT_ADAPTIVE = booleanPreferencesKey("ambient_light_adaptive_enabled")
+    val WEATHER_PHYSICS_SHIMMER = booleanPreferencesKey("weather_physics_shimmer_enabled")
+    val SHAKE_GESTURE_ACTION = stringPreferencesKey("shake_gesture_action")
+    val STEP_COUNTER_ENABLED = booleanPreferencesKey("step_counter_enabled")
+    val DAILY_STEP_GOAL = intPreferencesKey("daily_step_goal")
+    val STEP_BASELINE_DATE = stringPreferencesKey("step_baseline_date")
+    val STEP_BASELINE_RAW = intPreferencesKey("step_baseline_raw")
+    val STEP_TODAY_COUNT = intPreferencesKey("step_today_count")
+    val COMPASS_BAROMETER_ENABLED = booleanPreferencesKey("compass_barometer_enabled")
+    val DESK_CLOCK_MODE_ENABLED = booleanPreferencesKey("desk_clock_mode_enabled")
+    val BAROMETER_REF_HPA = doublePreferencesKey("barometer_ref_hpa")
+    val BAROMETER_REF_MILLIS = longPreferencesKey("barometer_ref_millis")
+    val ACTIVE_HOME_MODE = stringPreferencesKey("active_home_mode")
+    val AUTO_SWITCH_HOME_MODE = booleanPreferencesKey("auto_switch_home_mode")
+    val WORK_MODE_FAVORITE_KEYS = stringPreferencesKey("work_mode_favorite_keys")
+    val CALM_MODE_FAVORITE_KEYS = stringPreferencesKey("calm_mode_favorite_keys")
+    val WEEKEND_MODE_FAVORITE_KEYS = stringPreferencesKey("weekend_mode_favorite_keys")
+    val WIND_DOWN_ENABLED = booleanPreferencesKey("wind_down_enabled")
+    val WIND_DOWN_START_MIN = intPreferencesKey("wind_down_start_min")
+    val WIND_DOWN_END_MIN = intPreferencesKey("wind_down_end_min")
+    val TOMORROW_PRIORITY = stringPreferencesKey("tomorrow_priority")
+    val NOW_PLAYING_ENABLED = booleanPreferencesKey("now_playing_enabled")
+    val FOCUS_CHIMES_ENABLED = booleanPreferencesKey("focus_chimes_enabled")
+    val SWIPE_APP_SHORTCUTS_ENABLED = booleanPreferencesKey("swipe_app_shortcuts_enabled")
+    val CLOCK_FORMAT = stringPreferencesKey("clock_format_pref")
+    val TEMPERATURE_UNIT = stringPreferencesKey("temperature_unit")
+    val NOTIFICATION_BADGES_ENABLED = booleanPreferencesKey("notification_badges_enabled")
+    val SELECTED_ICON_PACK_PKG = stringPreferencesKey("selected_icon_pack_pkg")
+    val PINNED_WIDGET_IDS = stringPreferencesKey("pinned_widget_ids")
   }
 
   private fun todayKey(): String =
@@ -126,6 +169,8 @@ class SettingsRepository(private val context: Context) {
         coastalBackdropEnabled = prefs[Keys.COASTAL_BACKDROP] ?: true,
         alphabetIndexEnabled = prefs[Keys.ALPHABET_INDEX] ?: true,
         hideAppLabels = prefs[Keys.HIDE_LABELS] ?: false,
+        appLayoutStyle = AppLayoutStyle.fromName(prefs[Keys.APP_LAYOUT_STYLE], AppLayoutStyle.LIST),
+        drawerLayoutStyle = AppLayoutStyle.fromName(prefs[Keys.DRAWER_LAYOUT_STYLE], AppLayoutStyle.GRID),
         scrollSpeed = ScrollSpeed.fromName(prefs[Keys.SCROLL_SPEED]),
         hapticFeedbackEnabled = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
         favoriteComponentKeys = favorites,
@@ -169,7 +214,49 @@ class SettingsRepository(private val context: Context) {
         leftHandedScrubber = prefs[Keys.LEFT_HANDED_SCRUBBER] ?: false,
         lockHiddenApps = prefs[Keys.LOCK_HIDDEN_APPS] ?: false,
         quickScratchpadText = prefs[Keys.QUICK_SCRATCHPAD_TEXT] ?: "",
+        stickyNotes = decodeStickyNotesJson(prefs[Keys.STICKY_NOTES_JSON]),
+        dailyTasks = decodeDailyTasksJson(prefs[Keys.DAILY_TASKS_JSON]),
+        flipToFocusEnabled = prefs[Keys.FLIP_TO_FOCUS_ENABLED] ?: false,
+        ambientLightAdaptiveEnabled = prefs[Keys.AMBIENT_LIGHT_ADAPTIVE] ?: false,
+        weatherPhysicsShimmerEnabled = prefs[Keys.WEATHER_PHYSICS_SHIMMER] ?: true,
+        shakeGestureAction = ShakeGestureAction.fromName(prefs[Keys.SHAKE_GESTURE_ACTION]),
+        stepCounterEnabled = prefs[Keys.STEP_COUNTER_ENABLED] ?: false,
+        dailyStepGoal = (prefs[Keys.DAILY_STEP_GOAL] ?: 8_000).coerceIn(1_000, 30_000),
+        compassBarometerEnabled = prefs[Keys.COMPASS_BAROMETER_ENABLED] ?: true,
+        deskClockModeEnabled = prefs[Keys.DESK_CLOCK_MODE_ENABLED] ?: false,
+        activeHomeMode = HomeMode.fromName(prefs[Keys.ACTIVE_HOME_MODE]),
+        autoSwitchHomeMode = prefs[Keys.AUTO_SWITCH_HOME_MODE] ?: false,
+        workModeFavoriteKeys = decodeLines(prefs[Keys.WORK_MODE_FAVORITE_KEYS]),
+        calmModeFavoriteKeys = decodeLines(prefs[Keys.CALM_MODE_FAVORITE_KEYS]),
+        weekendModeFavoriteKeys = decodeLines(prefs[Keys.WEEKEND_MODE_FAVORITE_KEYS]),
+        windDownEnabled = prefs[Keys.WIND_DOWN_ENABLED] ?: false,
+        windDownStartMinutes = prefs[Keys.WIND_DOWN_START_MIN] ?: (22 * 60),
+        windDownEndMinutes = prefs[Keys.WIND_DOWN_END_MIN] ?: (6 * 60),
+        tomorrowPriority = prefs[Keys.TOMORROW_PRIORITY] ?: "",
+        nowPlayingEnabled = prefs[Keys.NOW_PLAYING_ENABLED] ?: true,
+        focusChimesEnabled = prefs[Keys.FOCUS_CHIMES_ENABLED] ?: true,
+        swipeAppShortcutsEnabled = prefs[Keys.SWIPE_APP_SHORTCUTS_ENABLED] ?: true,
+        clockFormat = ClockFormatPreference.fromName(prefs[Keys.CLOCK_FORMAT]),
+        temperatureUnit = TemperatureUnit.fromName(prefs[Keys.TEMPERATURE_UNIT]),
+        notificationBadgesEnabled = prefs[Keys.NOTIFICATION_BADGES_ENABLED] ?: true,
+        selectedIconPackPackage = prefs[Keys.SELECTED_ICON_PACK_PKG]?.takeIf { it.isNotBlank() },
+        pinnedWidgetIds =
+          decodeLines(prefs[Keys.PINNED_WIDGET_IDS]).mapNotNull { it.toIntOrNull() },
       )
+    }
+
+  val todayStepsCountFlow: Flow<Int> =
+    context.launcherDataStore.data.map { prefs ->
+      if (prefs[Keys.STEP_BASELINE_DATE] == todayKey()) {
+        (prefs[Keys.STEP_TODAY_COUNT] ?: 0).coerceAtLeast(0)
+      } else {
+        0
+      }
+    }
+
+  val barometerBaselineHpaFlow: Flow<Float?> =
+    context.launcherDataStore.data.map { prefs ->
+      prefs[Keys.BAROMETER_REF_HPA]?.toFloat()
     }
 
   val cachedWeatherFlow: Flow<WeatherInfo?> =
@@ -228,6 +315,14 @@ class SettingsRepository(private val context: Context) {
 
   suspend fun setHideAppLabels(hidden: Boolean) {
     context.launcherDataStore.edit { it[Keys.HIDE_LABELS] = hidden }
+  }
+
+  suspend fun setAppLayoutStyle(style: AppLayoutStyle) {
+    context.launcherDataStore.edit { it[Keys.APP_LAYOUT_STYLE] = style.name }
+  }
+
+  suspend fun setDrawerLayoutStyle(style: AppLayoutStyle) {
+    context.launcherDataStore.edit { it[Keys.DRAWER_LAYOUT_STYLE] = style.name }
   }
 
   suspend fun setScrollSpeed(speed: ScrollSpeed) {
@@ -432,6 +527,228 @@ class SettingsRepository(private val context: Context) {
     }
   }
 
+  suspend fun saveStickyNote(note: StickyNoteItem) {
+    context.launcherDataStore.edit { prefs ->
+      val current = decodeStickyNotesJson(prefs[Keys.STICKY_NOTES_JSON]).toMutableList()
+      val cleanText = note.text.trim()
+      if (cleanText.isEmpty()) {
+        current.removeAll { it.id == note.id }
+      } else {
+        val sanitized = note.copy(text = cleanText)
+        val idx = current.indexOfFirst { it.id == note.id }
+        if (idx >= 0) current[idx] = sanitized else current.add(0, sanitized)
+      }
+      val ordered = current.sortedWith(compareByDescending<StickyNoteItem> { it.isPinned }.thenByDescending { it.updatedAtMillis })
+      prefs[Keys.STICKY_NOTES_JSON] = encodeStickyNotesJson(ordered.take(16))
+    }
+  }
+
+  suspend fun deleteStickyNote(noteId: String) {
+    context.launcherDataStore.edit { prefs ->
+      val updated = decodeStickyNotesJson(prefs[Keys.STICKY_NOTES_JSON]).filterNot { it.id == noteId }
+      if (updated.isEmpty()) prefs.remove(Keys.STICKY_NOTES_JSON)
+      else prefs[Keys.STICKY_NOTES_JSON] = encodeStickyNotesJson(updated)
+    }
+  }
+
+  suspend fun togglePinStickyNote(noteId: String) {
+    context.launcherDataStore.edit { prefs ->
+      val updated =
+        decodeStickyNotesJson(prefs[Keys.STICKY_NOTES_JSON])
+          .map { if (it.id == noteId) it.copy(isPinned = !it.isPinned) else it }
+          .sortedWith(compareByDescending<StickyNoteItem> { it.isPinned }.thenByDescending { it.updatedAtMillis })
+      prefs[Keys.STICKY_NOTES_JSON] = encodeStickyNotesJson(updated)
+    }
+  }
+
+  suspend fun addDailyTask(task: DailyTaskItem) {
+    val cleanTitle = task.title.trim()
+    if (cleanTitle.isEmpty()) return
+    context.launcherDataStore.edit { prefs ->
+      val current = decodeDailyTasksJson(prefs[Keys.DAILY_TASKS_JSON]).toMutableList()
+      current.add(0, task.copy(title = cleanTitle))
+      prefs[Keys.DAILY_TASKS_JSON] = encodeDailyTasksJson(current.take(24))
+    }
+  }
+
+  suspend fun toggleDailyTask(taskId: String) {
+    context.launcherDataStore.edit { prefs ->
+      val updated =
+        decodeDailyTasksJson(prefs[Keys.DAILY_TASKS_JSON])
+          .map { if (it.id == taskId) it.copy(isDone = !it.isDone) else it }
+      prefs[Keys.DAILY_TASKS_JSON] = encodeDailyTasksJson(updated)
+    }
+  }
+
+  suspend fun deleteDailyTask(taskId: String) {
+    context.launcherDataStore.edit { prefs ->
+      val updated = decodeDailyTasksJson(prefs[Keys.DAILY_TASKS_JSON]).filterNot { it.id == taskId }
+      if (updated.isEmpty()) prefs.remove(Keys.DAILY_TASKS_JSON)
+      else prefs[Keys.DAILY_TASKS_JSON] = encodeDailyTasksJson(updated)
+    }
+  }
+
+  suspend fun clearCompletedDailyTasks() {
+    context.launcherDataStore.edit { prefs ->
+      val remaining = decodeDailyTasksJson(prefs[Keys.DAILY_TASKS_JSON]).filterNot { it.isDone }
+      if (remaining.isEmpty()) prefs.remove(Keys.DAILY_TASKS_JSON)
+      else prefs[Keys.DAILY_TASKS_JSON] = encodeDailyTasksJson(remaining)
+    }
+  }
+
+  suspend fun setFlipToFocusEnabled(enabled: Boolean) {
+    context.launcherDataStore.edit { it[Keys.FLIP_TO_FOCUS_ENABLED] = enabled }
+  }
+
+  suspend fun setAmbientLightAdaptiveEnabled(enabled: Boolean) {
+    context.launcherDataStore.edit { it[Keys.AMBIENT_LIGHT_ADAPTIVE] = enabled }
+  }
+
+  suspend fun setWeatherPhysicsShimmerEnabled(enabled: Boolean) {
+    context.launcherDataStore.edit { it[Keys.WEATHER_PHYSICS_SHIMMER] = enabled }
+  }
+
+  suspend fun setShakeGestureAction(action: ShakeGestureAction) {
+    context.launcherDataStore.edit { it[Keys.SHAKE_GESTURE_ACTION] = action.name }
+  }
+
+  suspend fun setStepCounterEnabled(enabled: Boolean) {
+    context.launcherDataStore.edit { it[Keys.STEP_COUNTER_ENABLED] = enabled }
+  }
+
+  suspend fun setDailyStepGoal(goal: Int) {
+    context.launcherDataStore.edit { it[Keys.DAILY_STEP_GOAL] = goal.coerceIn(1_000, 30_000) }
+  }
+
+  suspend fun setCompassBarometerEnabled(enabled: Boolean) {
+    context.launcherDataStore.edit { it[Keys.COMPASS_BAROMETER_ENABLED] = enabled }
+  }
+
+  suspend fun setDeskClockModeEnabled(enabled: Boolean) {
+    context.launcherDataStore.edit { it[Keys.DESK_CLOCK_MODE_ENABLED] = enabled }
+  }
+
+  suspend fun setActiveHomeMode(mode: HomeMode) {
+    context.launcherDataStore.edit { it[Keys.ACTIVE_HOME_MODE] = mode.name }
+  }
+
+  suspend fun setAutoSwitchHomeMode(enabled: Boolean) {
+    context.launcherDataStore.edit { it[Keys.AUTO_SWITCH_HOME_MODE] = enabled }
+  }
+
+  suspend fun setModeFavorites(mode: HomeMode, orderedKeys: List<String>) {
+    val serialized = orderedKeys.distinct().joinToString("\n")
+    context.launcherDataStore.edit { prefs ->
+      when (mode) {
+        HomeMode.DEFAULT -> prefs[Keys.FAVORITE_KEYS] = serialized
+        HomeMode.DEEP_WORK -> prefs[Keys.WORK_MODE_FAVORITE_KEYS] = serialized
+        HomeMode.CALM -> prefs[Keys.CALM_MODE_FAVORITE_KEYS] = serialized
+        HomeMode.WEEKEND -> prefs[Keys.WEEKEND_MODE_FAVORITE_KEYS] = serialized
+      }
+    }
+  }
+
+  suspend fun setWindDownEnabled(enabled: Boolean) {
+    context.launcherDataStore.edit { it[Keys.WIND_DOWN_ENABLED] = enabled }
+  }
+
+  suspend fun setWindDownSchedule(startMinutes: Int, endMinutes: Int) {
+    context.launcherDataStore.edit { prefs ->
+      prefs[Keys.WIND_DOWN_START_MIN] = startMinutes
+      prefs[Keys.WIND_DOWN_END_MIN] = endMinutes
+    }
+  }
+
+  suspend fun setTomorrowPriority(priority: String) {
+    context.launcherDataStore.edit { prefs ->
+      val trimmed = priority.trim()
+      if (trimmed.isEmpty()) prefs.remove(Keys.TOMORROW_PRIORITY)
+      else prefs[Keys.TOMORROW_PRIORITY] = trimmed
+    }
+  }
+
+  suspend fun setNowPlayingEnabled(enabled: Boolean) {
+    context.launcherDataStore.edit { it[Keys.NOW_PLAYING_ENABLED] = enabled }
+  }
+
+  suspend fun setFocusChimesEnabled(enabled: Boolean) {
+    context.launcherDataStore.edit { it[Keys.FOCUS_CHIMES_ENABLED] = enabled }
+  }
+
+  suspend fun setSwipeAppShortcutsEnabled(enabled: Boolean) {
+    context.launcherDataStore.edit { it[Keys.SWIPE_APP_SHORTCUTS_ENABLED] = enabled }
+  }
+
+  suspend fun setClockFormat(format: ClockFormatPreference) {
+    context.launcherDataStore.edit { it[Keys.CLOCK_FORMAT] = format.name }
+  }
+
+  suspend fun setTemperatureUnit(unit: TemperatureUnit) {
+    context.launcherDataStore.edit { it[Keys.TEMPERATURE_UNIT] = unit.name }
+  }
+
+  suspend fun setNotificationBadgesEnabled(enabled: Boolean) {
+    context.launcherDataStore.edit { it[Keys.NOTIFICATION_BADGES_ENABLED] = enabled }
+  }
+
+  suspend fun setSelectedIconPackPackage(packageName: String?) {
+    context.launcherDataStore.edit { prefs ->
+      if (packageName.isNullOrBlank()) prefs.remove(Keys.SELECTED_ICON_PACK_PKG)
+      else prefs[Keys.SELECTED_ICON_PACK_PKG] = packageName.trim()
+    }
+  }
+
+  suspend fun addPinnedWidgetId(widgetId: Int) {
+    context.launcherDataStore.edit { prefs ->
+      val existing = decodeLines(prefs[Keys.PINNED_WIDGET_IDS]).mapNotNull { it.toIntOrNull() }
+      if (widgetId !in existing) {
+        prefs[Keys.PINNED_WIDGET_IDS] = (existing + widgetId).joinToString("\n")
+      }
+    }
+  }
+
+  suspend fun removePinnedWidgetId(widgetId: Int) {
+    context.launcherDataStore.edit { prefs ->
+      val updated =
+        decodeLines(prefs[Keys.PINNED_WIDGET_IDS])
+          .mapNotNull { it.toIntOrNull() }
+          .filterNot { it == widgetId }
+      if (updated.isEmpty()) prefs.remove(Keys.PINNED_WIDGET_IDS)
+      else prefs[Keys.PINNED_WIDGET_IDS] = updated.joinToString("\n")
+    }
+  }
+
+  suspend fun recordRawStepSample(
+    rawTotalSteps: Int,
+    baselineDateResolver: () -> String = { todayKey() },
+    computeDelta: (currentRaw: Int, savedDate: String?, savedBaselineRaw: Int?, today: String) -> Triple<String, Int, Int>,
+  ) {
+    val today = baselineDateResolver()
+    context.launcherDataStore.edit { prefs ->
+      val (newDate, newBaselineRaw, todayCount) =
+        computeDelta(
+          rawTotalSteps,
+          prefs[Keys.STEP_BASELINE_DATE],
+          prefs[Keys.STEP_BASELINE_RAW],
+          today,
+        )
+      prefs[Keys.STEP_BASELINE_DATE] = newDate
+      prefs[Keys.STEP_BASELINE_RAW] = newBaselineRaw
+      prefs[Keys.STEP_TODAY_COUNT] = todayCount
+    }
+  }
+
+  suspend fun recordBarometerSample(pressureHpa: Float, nowMillis: Long) {
+    context.launcherDataStore.edit { prefs ->
+      val prevMillis = prefs[Keys.BAROMETER_REF_MILLIS] ?: 0L
+      val prevHpa = prefs[Keys.BAROMETER_REF_HPA]
+      if (prevHpa == null || nowMillis - prevMillis >= 45 * 60_000L) {
+        prefs[Keys.BAROMETER_REF_HPA] = pressureHpa.toDouble()
+        prefs[Keys.BAROMETER_REF_MILLIS] = nowMillis
+      }
+    }
+  }
+
   suspend fun importSettingsBackup(jsonString: String): Boolean {
     val imported = decodeSettingsBackupJson(jsonString) ?: return false
     context.launcherDataStore.edit { prefs ->
@@ -442,6 +759,8 @@ class SettingsRepository(private val context: Context) {
       prefs[Keys.COASTAL_BACKDROP] = imported.coastalBackdropEnabled
       prefs[Keys.ALPHABET_INDEX] = imported.alphabetIndexEnabled
       prefs[Keys.HIDE_LABELS] = imported.hideAppLabels
+      prefs[Keys.APP_LAYOUT_STYLE] = imported.appLayoutStyle.name
+      prefs[Keys.DRAWER_LAYOUT_STYLE] = imported.drawerLayoutStyle.name
       prefs[Keys.SCROLL_SPEED] = imported.scrollSpeed.name
       prefs[Keys.HAPTIC_FEEDBACK] = imported.hapticFeedbackEnabled
       prefs[Keys.FAVORITE_KEYS] = imported.favoriteComponentKeys.joinToString("\n")
@@ -481,6 +800,48 @@ class SettingsRepository(private val context: Context) {
         prefs[Keys.QUICK_SCRATCHPAD_TEXT] = imported.quickScratchpadText
       } else {
         prefs.remove(Keys.QUICK_SCRATCHPAD_TEXT)
+      }
+      if (imported.stickyNotes.isNotEmpty()) {
+        prefs[Keys.STICKY_NOTES_JSON] = encodeStickyNotesJson(imported.stickyNotes)
+      } else {
+        prefs.remove(Keys.STICKY_NOTES_JSON)
+      }
+      if (imported.dailyTasks.isNotEmpty()) {
+        prefs[Keys.DAILY_TASKS_JSON] = encodeDailyTasksJson(imported.dailyTasks)
+      } else {
+        prefs.remove(Keys.DAILY_TASKS_JSON)
+      }
+      prefs[Keys.FLIP_TO_FOCUS_ENABLED] = imported.flipToFocusEnabled
+      prefs[Keys.AMBIENT_LIGHT_ADAPTIVE] = imported.ambientLightAdaptiveEnabled
+      prefs[Keys.WEATHER_PHYSICS_SHIMMER] = imported.weatherPhysicsShimmerEnabled
+      prefs[Keys.SHAKE_GESTURE_ACTION] = imported.shakeGestureAction.name
+      prefs[Keys.STEP_COUNTER_ENABLED] = imported.stepCounterEnabled
+      prefs[Keys.DAILY_STEP_GOAL] = imported.dailyStepGoal
+      prefs[Keys.COMPASS_BAROMETER_ENABLED] = imported.compassBarometerEnabled
+      prefs[Keys.DESK_CLOCK_MODE_ENABLED] = imported.deskClockModeEnabled
+      prefs[Keys.ACTIVE_HOME_MODE] = imported.activeHomeMode.name
+      prefs[Keys.AUTO_SWITCH_HOME_MODE] = imported.autoSwitchHomeMode
+      prefs[Keys.WORK_MODE_FAVORITE_KEYS] = imported.workModeFavoriteKeys.joinToString("\n")
+      prefs[Keys.CALM_MODE_FAVORITE_KEYS] = imported.calmModeFavoriteKeys.joinToString("\n")
+      prefs[Keys.WEEKEND_MODE_FAVORITE_KEYS] = imported.weekendModeFavoriteKeys.joinToString("\n")
+      prefs[Keys.WIND_DOWN_ENABLED] = imported.windDownEnabled
+      prefs[Keys.WIND_DOWN_START_MIN] = imported.windDownStartMinutes
+      prefs[Keys.WIND_DOWN_END_MIN] = imported.windDownEndMinutes
+      if (imported.tomorrowPriority.isNotBlank()) {
+        prefs[Keys.TOMORROW_PRIORITY] = imported.tomorrowPriority
+      } else {
+        prefs.remove(Keys.TOMORROW_PRIORITY)
+      }
+      prefs[Keys.NOW_PLAYING_ENABLED] = imported.nowPlayingEnabled
+      prefs[Keys.FOCUS_CHIMES_ENABLED] = imported.focusChimesEnabled
+      prefs[Keys.SWIPE_APP_SHORTCUTS_ENABLED] = imported.swipeAppShortcutsEnabled
+      prefs[Keys.CLOCK_FORMAT] = imported.clockFormat.name
+      prefs[Keys.TEMPERATURE_UNIT] = imported.temperatureUnit.name
+      prefs[Keys.NOTIFICATION_BADGES_ENABLED] = imported.notificationBadgesEnabled
+      if (!imported.selectedIconPackPackage.isNullOrBlank()) {
+        prefs[Keys.SELECTED_ICON_PACK_PKG] = imported.selectedIconPackPackage
+      } else {
+        prefs.remove(Keys.SELECTED_ICON_PACK_PKG)
       }
       prefs[Keys.HAS_COMPLETED_ONBOARDING] = true
     }
@@ -539,6 +900,8 @@ class SettingsRepository(private val context: Context) {
       prefs[Keys.COASTAL_BACKDROP] = true
       prefs[Keys.ALPHABET_INDEX] = true
       prefs[Keys.HIDE_LABELS] = false
+      prefs[Keys.APP_LAYOUT_STYLE] = AppLayoutStyle.LIST.name
+      prefs[Keys.DRAWER_LAYOUT_STYLE] = AppLayoutStyle.GRID.name
       prefs[Keys.SCROLL_SPEED] = ScrollSpeed.NORMAL.name
       prefs[Keys.HAPTIC_FEEDBACK] = true
       prefs[Keys.SWIPE_LEFT_ACTION] = HomeGestureAction.OPEN_CAMERA.name
@@ -558,6 +921,32 @@ class SettingsRepository(private val context: Context) {
       prefs[Keys.LOCK_HIDDEN_APPS] = false
       prefs[Keys.USE_DEVICE_LOCATION] = true
       prefs.remove(Keys.QUICK_SCRATCHPAD_TEXT)
+      prefs.remove(Keys.STICKY_NOTES_JSON)
+      prefs.remove(Keys.DAILY_TASKS_JSON)
+      prefs[Keys.FLIP_TO_FOCUS_ENABLED] = false
+      prefs[Keys.AMBIENT_LIGHT_ADAPTIVE] = false
+      prefs[Keys.WEATHER_PHYSICS_SHIMMER] = true
+      prefs[Keys.SHAKE_GESTURE_ACTION] = ShakeGestureAction.NONE.name
+      prefs[Keys.STEP_COUNTER_ENABLED] = false
+      prefs[Keys.DAILY_STEP_GOAL] = 8_000
+      prefs[Keys.COMPASS_BAROMETER_ENABLED] = true
+      prefs[Keys.DESK_CLOCK_MODE_ENABLED] = false
+      prefs[Keys.ACTIVE_HOME_MODE] = HomeMode.DEFAULT.name
+      prefs[Keys.AUTO_SWITCH_HOME_MODE] = false
+      prefs.remove(Keys.WORK_MODE_FAVORITE_KEYS)
+      prefs.remove(Keys.CALM_MODE_FAVORITE_KEYS)
+      prefs.remove(Keys.WEEKEND_MODE_FAVORITE_KEYS)
+      prefs[Keys.WIND_DOWN_ENABLED] = false
+      prefs[Keys.WIND_DOWN_START_MIN] = 22 * 60
+      prefs[Keys.WIND_DOWN_END_MIN] = 6 * 60
+      prefs.remove(Keys.TOMORROW_PRIORITY)
+      prefs[Keys.NOW_PLAYING_ENABLED] = true
+      prefs[Keys.FOCUS_CHIMES_ENABLED] = true
+      prefs[Keys.SWIPE_APP_SHORTCUTS_ENABLED] = true
+      prefs[Keys.CLOCK_FORMAT] = ClockFormatPreference.SYSTEM.name
+      prefs[Keys.TEMPERATURE_UNIT] = TemperatureUnit.CELSIUS.name
+      prefs[Keys.NOTIFICATION_BADGES_ENABLED] = true
+      prefs.remove(Keys.SELECTED_ICON_PACK_PKG)
     }
   }
 
@@ -611,6 +1000,19 @@ class SettingsRepository(private val context: Context) {
         put("cloud", w.cloudCoverPercent)
         put("wind", w.windSpeedKmh)
         put("isDay", w.isDay)
+        put("updatedAtMillis", w.updatedAtMillis)
+        val forecastArr = JSONArray()
+        w.dailyForecast.forEach { day ->
+          forecastArr.put(
+            JSONObject().apply {
+              put("day", day.dayLabel)
+              put("min", day.minTempCelsius)
+              put("max", day.maxTempCelsius)
+              put("effect", day.effectType.name)
+            }
+          )
+        }
+        put("forecast", forecastArr)
       }.toString()
 
     fun decodeWeatherJson(raw: String?): WeatherInfo? {
@@ -620,6 +1022,25 @@ class SettingsRepository(private val context: Context) {
         val effect =
           WeatherEffectType.entries.firstOrNull { it.name == obj.optString("effect") }
             ?: WeatherEffectType.CLEAR_BREEZE
+        val forecastArr = obj.optJSONArray("forecast")
+        val forecast =
+          if (forecastArr == null) emptyList()
+          else buildList {
+            for (i in 0 until forecastArr.length()) {
+              val item = forecastArr.optJSONObject(i) ?: continue
+              val dayFx =
+                WeatherEffectType.entries.firstOrNull { it.name == item.optString("effect") }
+                  ?: WeatherEffectType.CLEAR_BREEZE
+              add(
+                DailyForecastDay(
+                  dayLabel = item.optString("day", ""),
+                  minTempCelsius = item.optInt("min", 18),
+                  maxTempCelsius = item.optInt("max", 24),
+                  effectType = dayFx,
+                )
+              )
+            }
+          }
         WeatherInfo(
           temperatureCelsius = obj.getInt("tempC"),
           apparentTemperatureCelsius = obj.optInt("apparentC", obj.getInt("tempC")),
@@ -631,6 +1052,8 @@ class SettingsRepository(private val context: Context) {
           isDay = obj.optBoolean("isDay", true),
           isLive = false,
           isRefreshing = false,
+          updatedAtMillis = obj.optLong("updatedAtMillis", 0L),
+          dailyForecast = forecast,
         )
       }.getOrNull()
     }
@@ -645,6 +1068,8 @@ class SettingsRepository(private val context: Context) {
         put("coastalBackdrop", s.coastalBackdropEnabled)
         put("alphabetIndex", s.alphabetIndexEnabled)
         put("hideLabels", s.hideAppLabels)
+        put("appLayoutStyle", s.appLayoutStyle.name)
+        put("drawerLayoutStyle", s.drawerLayoutStyle.name)
         put("scrollSpeed", s.scrollSpeed.name)
         put("haptics", s.hapticFeedbackEnabled)
         put("reducedMotion", s.reducedMotionEnabled)
@@ -676,6 +1101,34 @@ class SettingsRepository(private val context: Context) {
         put("leftHandedScrubber", s.leftHandedScrubber)
         put("lockHiddenApps", s.lockHiddenApps)
         put("quickScratchpad", s.quickScratchpadText)
+        put("stickyNotes", JSONArray(encodeStickyNotesJson(s.stickyNotes)))
+        put("dailyTasks", JSONArray(encodeDailyTasksJson(s.dailyTasks)))
+        put("flipToFocus", s.flipToFocusEnabled)
+        put("ambientLightAdaptive", s.ambientLightAdaptiveEnabled)
+        put("weatherPhysicsShimmer", s.weatherPhysicsShimmerEnabled)
+        put("shakeGestureAction", s.shakeGestureAction.name)
+        put("stepCounterEnabled", s.stepCounterEnabled)
+        put("dailyStepGoal", s.dailyStepGoal)
+        put("compassBarometerEnabled", s.compassBarometerEnabled)
+        put("deskClockModeEnabled", s.deskClockModeEnabled)
+        put("activeHomeMode", s.activeHomeMode.name)
+        put("autoSwitchHomeMode", s.autoSwitchHomeMode)
+        put("workModeFavorites", JSONArray(s.workModeFavoriteKeys))
+        put("calmModeFavorites", JSONArray(s.calmModeFavoriteKeys))
+        put("weekendModeFavorites", JSONArray(s.weekendModeFavoriteKeys))
+        put("windDownEnabled", s.windDownEnabled)
+        put("windDownStart", s.windDownStartMinutes)
+        put("windDownEnd", s.windDownEndMinutes)
+        put("tomorrowPriority", s.tomorrowPriority)
+        put("nowPlayingEnabled", s.nowPlayingEnabled)
+        put("focusChimesEnabled", s.focusChimesEnabled)
+        put("swipeAppShortcutsEnabled", s.swipeAppShortcutsEnabled)
+        put("clockFormat", s.clockFormat.name)
+        put("temperatureUnit", s.temperatureUnit.name)
+        put("notificationBadgesEnabled", s.notificationBadgesEnabled)
+        if (!s.selectedIconPackPackage.isNullOrBlank()) {
+          put("selectedIconPackPackage", s.selectedIconPackPackage)
+        }
         put(
           "weatherLoc",
           JSONObject().apply {
@@ -728,6 +1181,8 @@ class SettingsRepository(private val context: Context) {
           coastalBackdropEnabled = obj.optBoolean("coastalBackdrop", true),
           alphabetIndexEnabled = obj.optBoolean("alphabetIndex", true),
           hideAppLabels = obj.optBoolean("hideLabels", false),
+          appLayoutStyle = AppLayoutStyle.fromName(obj.optString("appLayoutStyle"), AppLayoutStyle.LIST),
+          drawerLayoutStyle = AppLayoutStyle.fromName(obj.optString("drawerLayoutStyle"), AppLayoutStyle.GRID),
           scrollSpeed = ScrollSpeed.fromName(obj.optString("scrollSpeed")),
           hapticFeedbackEnabled = obj.optBoolean("haptics", true),
           reducedMotionEnabled = obj.optBoolean("reducedMotion", false),
@@ -758,6 +1213,33 @@ class SettingsRepository(private val context: Context) {
           leftHandedScrubber = obj.optBoolean("leftHandedScrubber", false),
           lockHiddenApps = obj.optBoolean("lockHiddenApps", false),
           quickScratchpadText = obj.optString("quickScratchpad", ""),
+          stickyNotes = decodeStickyNotesJson(obj.optJSONArray("stickyNotes")?.toString()),
+          dailyTasks = decodeDailyTasksJson(obj.optJSONArray("dailyTasks")?.toString()),
+          flipToFocusEnabled = obj.optBoolean("flipToFocus", false),
+          ambientLightAdaptiveEnabled = obj.optBoolean("ambientLightAdaptive", false),
+          weatherPhysicsShimmerEnabled = obj.optBoolean("weatherPhysicsShimmer", true),
+          shakeGestureAction = ShakeGestureAction.fromName(obj.optString("shakeGestureAction")),
+          stepCounterEnabled = obj.optBoolean("stepCounterEnabled", false),
+          dailyStepGoal = obj.optInt("dailyStepGoal", 8_000).coerceIn(1_000, 30_000),
+          compassBarometerEnabled = obj.optBoolean("compassBarometerEnabled", true),
+          deskClockModeEnabled = obj.optBoolean("deskClockModeEnabled", false),
+          activeHomeMode = HomeMode.fromName(obj.optString("activeHomeMode")),
+          autoSwitchHomeMode = obj.optBoolean("autoSwitchHomeMode", false),
+          workModeFavoriteKeys = jsonArrayStrings("workModeFavorites"),
+          calmModeFavoriteKeys = jsonArrayStrings("calmModeFavorites"),
+          weekendModeFavoriteKeys = jsonArrayStrings("weekendModeFavorites"),
+          windDownEnabled = obj.optBoolean("windDownEnabled", false),
+          windDownStartMinutes = obj.optInt("windDownStart", 22 * 60),
+          windDownEndMinutes = obj.optInt("windDownEnd", 6 * 60),
+          tomorrowPriority = obj.optString("tomorrowPriority", ""),
+          nowPlayingEnabled = obj.optBoolean("nowPlayingEnabled", true),
+          focusChimesEnabled = obj.optBoolean("focusChimesEnabled", true),
+          swipeAppShortcutsEnabled = obj.optBoolean("swipeAppShortcutsEnabled", true),
+          clockFormat = ClockFormatPreference.fromName(obj.optString("clockFormat")),
+          temperatureUnit = TemperatureUnit.fromName(obj.optString("temperatureUnit")),
+          notificationBadgesEnabled = obj.optBoolean("notificationBadgesEnabled", true),
+          selectedIconPackPackage =
+            obj.optString("selectedIconPackPackage", "").takeIf { it.isNotBlank() },
           useDeviceLocation = obj.optBoolean("useDeviceLocation", true),
           weatherLocation = location,
           hasCompletedOnboarding = true,
@@ -798,6 +1280,82 @@ class SettingsRepository(private val context: Context) {
                 }
               }
             add(AppFolder(id = id, name = name, componentKeys = keys))
+          }
+        }
+      }.getOrDefault(emptyList())
+    }
+
+    fun encodeStickyNotesJson(notes: List<StickyNoteItem>): String {
+      val array = JSONArray()
+      notes.forEach { note ->
+        array.put(
+          JSONObject().apply {
+            put("id", note.id)
+            put("text", note.text)
+            put("color", note.color.name)
+            put("pinned", note.isPinned)
+            put("updated", note.updatedAtMillis)
+          }
+        )
+      }
+      return array.toString()
+    }
+
+    fun decodeStickyNotesJson(raw: String?): List<StickyNoteItem> {
+      if (raw.isNullOrBlank()) return emptyList()
+      return runCatching {
+        val array = JSONArray(raw)
+        buildList {
+          for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            val id = obj.optString("id", "").trim()
+            val text = obj.optString("text", "").trim()
+            if (id.isEmpty() || text.isEmpty()) continue
+            add(
+              StickyNoteItem(
+                id = id,
+                text = text,
+                color = StickyNoteColor.fromName(obj.optString("color")),
+                isPinned = obj.optBoolean("pinned", false),
+                updatedAtMillis = obj.optLong("updated", 0L),
+              )
+            )
+          }
+        }
+      }.getOrDefault(emptyList())
+    }
+
+    fun encodeDailyTasksJson(tasks: List<DailyTaskItem>): String {
+      val array = JSONArray()
+      tasks.forEach { task ->
+        array.put(
+          JSONObject().apply {
+            put("id", task.id)
+            put("title", task.title)
+            put("done", task.isDone)
+          }
+        )
+      }
+      return array.toString()
+    }
+
+    fun decodeDailyTasksJson(raw: String?): List<DailyTaskItem> {
+      if (raw.isNullOrBlank()) return emptyList()
+      return runCatching {
+        val array = JSONArray(raw)
+        buildList {
+          for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            val id = obj.optString("id", "").trim()
+            val title = obj.optString("title", "").trim()
+            if (id.isEmpty() || title.isEmpty()) continue
+            add(
+              DailyTaskItem(
+                id = id,
+                title = title,
+                isDone = obj.optBoolean("done", false),
+              )
+            )
           }
         }
       }.getOrDefault(emptyList())

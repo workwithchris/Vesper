@@ -3,41 +3,59 @@ package com.example.viewmodel
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AppRepository
 import com.example.data.CalendarRepository
 import com.example.data.DailyMindfulTotals
 import com.example.data.DeviceLocationResult
+import com.example.data.IconPackInfo
 import com.example.data.SettingsRepository
 import com.example.data.WeatherRepository
+import com.example.media.NotificationBadgeRegistry
 import com.example.model.AccentOption
 import com.example.model.AdaptiveIconShape
 import com.example.model.AlphabetSection
 import com.example.model.AppFolder
 import com.example.model.AppInfo
+import com.example.model.AppLayoutStyle
 import com.example.model.AppShortcutItem
+import com.example.model.BarometerTrend
 import com.example.model.CalendarEventPreview
+import com.example.model.ClockFormatPreference
 import com.example.model.ClockStyle
+import com.example.model.DailyTaskItem
 import com.example.model.DrawerProfileFilter
 import com.example.model.HomeGestureAction
+import com.example.model.HomeMode
 import com.example.model.LauncherUiState
 import com.example.model.MindfulInsights
 import com.example.model.ResolvedFolder
 import com.example.model.ScrollSpeed
+import com.example.model.ShakeGestureAction
+import com.example.model.StickyNoteColor
+import com.example.model.StickyNoteItem
+import com.example.model.TemperatureUnit
 import com.example.model.ThemeMode
 import com.example.model.TimeOfDayBucket
 import com.example.model.WeatherInfo
 import com.example.model.WeatherLocation
+import com.example.sensors.SensorMath
 import com.example.util.FocusAndSearchUtils
+import com.example.util.FocusChimePlayer
+import com.example.util.FocusTimerAlertManager
 import com.example.util.MathEvaluator
 import com.example.util.SmartFolderCategorizer
+import com.example.util.SmartSearchEngine
 import java.util.Calendar
 import java.util.UUID
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
@@ -64,6 +82,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private val drawerProfileFilterFlow = MutableStateFlow(DrawerProfileFilter.ALL)
   private val isDetectingLocationFlow = MutableStateFlow(false)
   private val locationStatusMessageFlow = MutableStateFlow<String?>(null)
+  private val isFlipToFocusActiveFlow = MutableStateFlow(false)
+  private val currentPressureHpaFlow = MutableStateFlow<Float?>(null)
+  private val availableIconPacksFlow = MutableStateFlow<List<IconPackInfo>>(emptyList())
 
   private data class CoreSnapshot(
     val rawApps: List<AppInfo>,
@@ -127,10 +148,57 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       detecting to status
     }
 
+  private data class SensorSnapshot(
+    val todaySteps: Int,
+    val flipToFocusActive: Boolean,
+    val barometerTrend: BarometerTrend,
+    val badgeCounts: Map<String, Int>,
+    val iconPacks: List<IconPackInfo>,
+  )
+
+  private val sensorSnapshotFlow =
+    combine(
+      settingsRepository.todayStepsCountFlow,
+      isFlipToFocusActiveFlow,
+      currentPressureHpaFlow,
+      settingsRepository.barometerBaselineHpaFlow,
+      NotificationBadgeRegistry.counts,
+      availableIconPacksFlow,
+    ) { values ->
+      val steps = values[0] as Int
+      val flipActive = values[1] as Boolean
+      val currentHpa = values[2] as Float?
+      val baselineHpa = values[3] as Float?
+      @Suppress("UNCHECKED_CAST")
+      val badges = values[4] as Map<String, Int>
+      @Suppress("UNCHECKED_CAST")
+      val packs = values[5] as List<IconPackInfo>
+      val trend =
+        if (currentHpa == null) BarometerTrend.STEADY
+        else SensorMath.classifyPressureTrend(currentHpa, baselineHpa)
+      SensorSnapshot(
+        todaySteps = steps,
+        flipToFocusActive = flipActive,
+        barometerTrend = trend,
+        badgeCounts = badges,
+        iconPacks = packs,
+      )
+    }
+
   val uiState: StateFlow<LauncherUiState> =
-    combine(coreStateFlow, environmentFlow, transientFlow, locationStateFlow) { core, env, trans, locState ->
+    combine(
+      coreStateFlow,
+      environmentFlow,
+      transientFlow,
+      locationStateFlow,
+      sensorSnapshotFlow,
+    ) { core, env, trans, locState, sensorSnap ->
       val settings = core.settings
-      val focusActive = FocusAndSearchUtils.isFocusModeActive(settings, trans.nowMillis)
+      val effectiveHomeMode = FocusAndSearchUtils.resolveEffectiveHomeMode(settings, trans.nowMillis)
+      val windDownActive = FocusAndSearchUtils.isWindDownActive(settings, trans.nowMillis)
+      val focusActive =
+        FocusAndSearchUtils.isFocusModeActive(settings, trans.nowMillis) ||
+          (settings.flipToFocusEnabled && sensorSnap.flipToFocusActive)
 
       val enrichedApps =
         core.rawApps
@@ -155,15 +223,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       val visibleApps = enrichedApps.filter { it.componentKey !in settings.hiddenComponentKeys }
       val visibleByKey = visibleApps.associateBy { it.componentKey }
 
+      val modeSpecificKeys =
+        when (effectiveHomeMode) {
+          HomeMode.DEFAULT -> emptyList()
+          HomeMode.DEEP_WORK -> settings.workModeFavoriteKeys
+          HomeMode.CALM -> settings.calmModeFavoriteKeys
+          HomeMode.WEEKEND -> settings.weekendModeFavoriteKeys
+        }
+
       val baseFavorites =
-        if (settings.favoriteComponentKeys.isEmpty()) {
-          appRepository.resolveDefaultFavorites(visibleApps)
-        } else {
-          settings.favoriteComponentKeys.mapNotNull { visibleByKey[it] }
+        when {
+          modeSpecificKeys.isNotEmpty() -> modeSpecificKeys.mapNotNull { visibleByKey[it] }
+          settings.favoriteComponentKeys.isEmpty() -> appRepository.resolveDefaultFavorites(visibleApps)
+          else -> settings.favoriteComponentKeys.mapNotNull { visibleByKey[it] }
         }
 
       val favoriteApps =
-        if (focusActive && settings.focusEssentialComponentKeys.isNotEmpty()) {
+        if (focusActive && settings.focusEssentialComponentKeys.isNotEmpty() && modeSpecificKeys.isEmpty()) {
           baseFavorites
             .filter { it.componentKey in settings.focusEssentialComponentKeys }
             .ifEmpty { visibleApps.filter { it.componentKey in settings.focusEssentialComponentKeys } }
@@ -208,17 +284,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
 
       val trimmedQuery = core.query.trim()
-      val quickMath = MathEvaluator.evaluateToString(trimmedQuery)
+      val quickMath =
+        MathEvaluator.evaluateToString(trimmedQuery)
+          ?: SmartSearchEngine.evaluateUnitConversion(trimmedQuery)
       val quickAction = FocusAndSearchUtils.detectDrawerQuickAction(trimmedQuery)
       val filteredDrawerApps =
         if (trimmedQuery.isEmpty()) {
           profileFilteredApps
         } else {
-          profileFilteredApps.filter {
-            it.label.contains(trimmedQuery, ignoreCase = true) ||
-              it.originalLabel.contains(trimmedQuery, ignoreCase = true) ||
-              it.packageName.contains(trimmedQuery, ignoreCase = true)
-          }
+          SmartSearchEngine.filterAndRankApps(profileFilteredApps, trimmedQuery)
         }
 
       val currentHour =
@@ -288,6 +362,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
       val resolvedPending = trans.pendingMindful?.let { appByKey[it.componentKey] ?: it }
 
+      val matchedSettings = SmartSearchEngine.searchSettings(trimmedQuery)
+      val effectiveBadges =
+        if (settings.notificationBadgesEnabled) sensorSnap.badgeCounts else emptyMap()
+
       LauncherUiState(
         isLoading = core.isLoading,
         allApps = enrichedApps,
@@ -316,6 +394,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         appShortcutsByPackage = shortcutsByPackage,
         isDetectingLocation = locState.first,
         locationStatusMessage = locState.second,
+        todayStepsCount = sensorSnap.todaySteps,
+        isFlipToFocusActive = settings.flipToFocusEnabled && sensorSnap.flipToFocusActive,
+        barometerTrend = sensorSnap.barometerTrend,
+        effectiveHomeMode = effectiveHomeMode,
+        isWindDownActive = windDownActive,
+        badgeCountsByPackage = effectiveBadges,
+        matchedSettingsTargets = matchedSettings,
+        availableIconPacks = sensorSnap.iconPacks,
       )
     }
       .stateIn(
@@ -340,17 +426,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   private fun startFocusPulseLoop() {
     viewModelScope.launch {
-      settingsRepository.settingsFlow.collect { settings ->
-        // Wake precisely at timer expiry or next minute boundary when schedule is active
+      settingsRepository.settingsFlow.collectLatest { settings ->
+        // Wake precisely at timer expiry or next minute boundary when any schedule is active.
+        // Uses collectLatest so editing schedules or starting a new timer immediately re-arms.
         val endMillis = settings.focusTimerEndMillis
+        val hasTimeSchedule =
+          settings.focusScheduleEnabled ||
+            settings.windDownEnabled ||
+            settings.autoSwitchHomeMode
         while (isActive) {
           val now = System.currentTimeMillis()
           clockPulseFlow.value = now
           if (endMillis in 1L..now) {
+            FocusChimePlayer.playEndChime(getApplication(), settings.focusChimesEnabled)
             settingsRepository.setFocusTimer(settings.focusTimerDurationMinutes, 0L)
             break
           }
-          if (!settings.focusScheduleEnabled && endMillis <= now) break
+          if (!hasTimeSchedule && endMillis <= now) break
           val nextMinuteDelay = 60_000L - (now % 60_000L) + 50L
           val waitMs =
             if (endMillis > now) minOf(nextMinuteDelay, (endMillis - now) + 50L)
@@ -501,7 +593,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   fun refreshInstalledApps() {
     viewModelScope.launch {
       isLoadingFlow.value = installedAppsFlow.value.isEmpty()
-      val entries = appRepository.loadInstalledAppEntries()
+      val currentSettings = settingsRepository.settingsFlow.first()
+      val iconPackPkg = currentSettings.selectedIconPackPackage
+      availableIconPacksFlow.value = appRepository.loadInstalledIconPacks()
+      val entries = appRepository.loadInstalledAppEntries(iconPackPackage = iconPackPkg)
 
       val initialApps =
         entries.map { entry ->
@@ -528,7 +623,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       val labelMap = entries.associate { it.packageName to it.label }
       shortcutsFlow.value = appRepository.loadAppShortcuts(labelMap)
 
-      val currentFavorites = settingsRepository.settingsFlow.first().favoriteComponentKeys.toSet()
+      val currentFavorites = currentSettings.favoriteComponentKeys.toSet()
       val uncachedEntries =
         entries
           .filter { it.cachedIcon == null }
@@ -541,7 +636,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
       uncachedEntries.chunked(8).forEach { batch ->
         batch.forEach { entry ->
-          val assets = appRepository.loadIconForEntry(entry)
+          val assets = appRepository.loadIconForEntry(entry, iconPackPackage = iconPackPkg)
           val idx = indexByKey[entry.componentKey]
           if (idx != null) {
             workingList[idx] =
@@ -608,6 +703,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     appRepository.launchShortcut(shortcut)
   }
 
+  fun launchAppWithTimedFocus(app: AppInfo, durationMinutes: Int = 5) {
+    val clamped = durationMinutes.coerceIn(5, 90)
+    val endMillis = System.currentTimeMillis() + clamped * 60_000L
+    val chimesOn = uiState.value.settings.focusChimesEnabled
+    FocusChimePlayer.playStartChime(getApplication(), chimesOn)
+    FocusTimerAlertManager.scheduleCompletionAlert(
+      context = getApplication(),
+      triggerAtMillis = endMillis,
+      durationMinutes = clamped,
+      timedAppLabel = app.label,
+      playChime = chimesOn,
+    )
+    viewModelScope.launch { settingsRepository.setFocusTimer(clamped, endMillis) }
+    executeLaunch(app)
+  }
+
   fun dialPhoneNumber(number: String?) {
     appRepository.launchDialer(number)
   }
@@ -654,19 +765,44 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   fun createDefaultHomeRoleIntent(): Intent? = appRepository.createDefaultHomeRoleIntent()
 
+  private fun resolveActiveEditableFavoriteKeys(
+    settings: com.example.model.LauncherSettings,
+    effectiveMode: HomeMode,
+  ): Pair<HomeMode, List<String>> {
+    val modeKeys =
+      when (effectiveMode) {
+        HomeMode.DEFAULT -> emptyList()
+        HomeMode.DEEP_WORK -> settings.workModeFavoriteKeys
+        HomeMode.CALM -> settings.calmModeFavoriteKeys
+        HomeMode.WEEKEND -> settings.weekendModeFavoriteKeys
+      }
+    return if (effectiveMode != HomeMode.DEFAULT && modeKeys.isNotEmpty()) {
+      effectiveMode to modeKeys
+    } else {
+      val defaultKeys =
+        if (settings.favoriteComponentKeys.isEmpty()) {
+          appRepository.resolveDefaultFavorites(uiState.value.allVisibleApps).map { it.componentKey }
+        } else {
+          settings.favoriteComponentKeys
+        }
+      HomeMode.DEFAULT to defaultKeys
+    }
+  }
+
   fun toggleFavorite(app: AppInfo) {
     viewModelScope.launch {
       val currentSettings = settingsRepository.settingsFlow.first()
-      val currentKeys =
-        if (currentSettings.favoriteComponentKeys.isEmpty()) {
-          appRepository.resolveDefaultFavorites(uiState.value.allVisibleApps).map { it.componentKey }
-        } else {
-          currentSettings.favoriteComponentKeys
-        }
+      val effectiveMode =
+        FocusAndSearchUtils.resolveEffectiveHomeMode(currentSettings, System.currentTimeMillis())
+      val (targetMode, currentKeys) = resolveActiveEditableFavoriteKeys(currentSettings, effectiveMode)
       val updated =
         if (app.componentKey in currentKeys) currentKeys - app.componentKey
         else currentKeys + app.componentKey
-      settingsRepository.setFavorites(updated)
+      if (targetMode == HomeMode.DEFAULT) {
+        settingsRepository.setFavorites(updated)
+      } else {
+        settingsRepository.setModeFavorites(targetMode, updated)
+      }
     }
   }
 
@@ -676,15 +812,32 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
   }
 
+  fun reorderFavoriteApps(fromIndex: Int, toIndex: Int) {
+    viewModelScope.launch {
+      val currentSettings = settingsRepository.settingsFlow.first()
+      val effectiveMode =
+        FocusAndSearchUtils.resolveEffectiveHomeMode(currentSettings, System.currentTimeMillis())
+      val (targetMode, currentKeys) = resolveActiveEditableFavoriteKeys(currentSettings, effectiveMode)
+      if (fromIndex !in currentKeys.indices || toIndex !in currentKeys.indices || fromIndex == toIndex) {
+        return@launch
+      }
+      val mutable = currentKeys.toMutableList()
+      val moved = mutable.removeAt(fromIndex)
+      mutable.add(toIndex, moved)
+      if (targetMode == HomeMode.DEFAULT) {
+        settingsRepository.setFavorites(mutable)
+      } else {
+        settingsRepository.setModeFavorites(targetMode, mutable)
+      }
+    }
+  }
+
   fun moveFavoriteApp(app: AppInfo, delta: Int) {
     viewModelScope.launch {
       val currentSettings = settingsRepository.settingsFlow.first()
-      val currentKeys =
-        if (currentSettings.favoriteComponentKeys.isEmpty()) {
-          appRepository.resolveDefaultFavorites(uiState.value.allVisibleApps).map { it.componentKey }
-        } else {
-          currentSettings.favoriteComponentKeys
-        }
+      val effectiveMode =
+        FocusAndSearchUtils.resolveEffectiveHomeMode(currentSettings, System.currentTimeMillis())
+      val (targetMode, currentKeys) = resolveActiveEditableFavoriteKeys(currentSettings, effectiveMode)
       val idx = currentKeys.indexOf(app.componentKey)
       if (idx < 0) return@launch
       val target = (idx + delta).coerceIn(0, currentKeys.lastIndex)
@@ -692,7 +845,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       val mutable = currentKeys.toMutableList()
       val moved = mutable.removeAt(idx)
       mutable.add(target, moved)
-      settingsRepository.setFavorites(mutable)
+      if (targetMode == HomeMode.DEFAULT) {
+        settingsRepository.setFavorites(mutable)
+      } else {
+        settingsRepository.setModeFavorites(targetMode, mutable)
+      }
     }
   }
 
@@ -768,6 +925,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   fun setHideAppLabels(hidden: Boolean) {
     viewModelScope.launch { settingsRepository.setHideAppLabels(hidden) }
+  }
+
+  fun setAppLayoutStyle(style: AppLayoutStyle) {
+    viewModelScope.launch { settingsRepository.setAppLayoutStyle(style) }
+  }
+
+  fun setDrawerLayoutStyle(style: AppLayoutStyle) {
+    viewModelScope.launch { settingsRepository.setDrawerLayoutStyle(style) }
   }
 
   fun setScrollSpeed(speed: ScrollSpeed) {
@@ -850,11 +1015,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   fun startFocusTimer(durationMinutes: Int) {
     val clamped = durationMinutes.coerceIn(5, 90)
     val endMillis = System.currentTimeMillis() + clamped * 60_000L
+    val chimesOn = uiState.value.settings.focusChimesEnabled
+    FocusChimePlayer.playStartChime(getApplication(), chimesOn)
+    FocusTimerAlertManager.scheduleCompletionAlert(
+      context = getApplication(),
+      triggerAtMillis = endMillis,
+      durationMinutes = clamped,
+      timedAppLabel = null,
+      playChime = chimesOn,
+    )
     viewModelScope.launch { settingsRepository.setFocusTimer(clamped, endMillis) }
   }
 
   fun stopFocusTimer() {
     val duration = uiState.value.settings.focusTimerDurationMinutes
+    FocusTimerAlertManager.cancelCompletionAlert(getApplication())
     viewModelScope.launch { settingsRepository.setFocusTimer(duration, 0L) }
   }
 
@@ -979,11 +1154,213 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     viewModelScope.launch { settingsRepository.setQuickScratchpadText(text) }
   }
 
+  fun saveStickyNote(
+    existingId: String?,
+    text: String,
+    color: StickyNoteColor,
+    isPinned: Boolean,
+  ) {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) {
+      if (existingId != null) {
+        deleteStickyNote(existingId)
+      }
+      return
+    }
+    val noteId = existingId ?: UUID.randomUUID().toString()
+    viewModelScope.launch {
+      settingsRepository.saveStickyNote(
+        StickyNoteItem(
+          id = noteId,
+          text = trimmed,
+          color = color,
+          isPinned = isPinned,
+          updatedAtMillis = System.currentTimeMillis(),
+        )
+      )
+    }
+  }
+
+  fun deleteStickyNote(noteId: String) {
+    viewModelScope.launch { settingsRepository.deleteStickyNote(noteId) }
+  }
+
+  fun togglePinStickyNote(noteId: String) {
+    viewModelScope.launch { settingsRepository.togglePinStickyNote(noteId) }
+  }
+
+  fun addDailyTask(title: String) {
+    val cleanTitle = title.trim()
+    if (cleanTitle.isEmpty()) return
+    viewModelScope.launch {
+      settingsRepository.addDailyTask(
+        DailyTaskItem(
+          id = UUID.randomUUID().toString(),
+          title = cleanTitle,
+          isDone = false,
+        )
+      )
+    }
+  }
+
+  fun toggleDailyTask(taskId: String) {
+    viewModelScope.launch { settingsRepository.toggleDailyTask(taskId) }
+  }
+
+  fun deleteDailyTask(taskId: String) {
+    viewModelScope.launch { settingsRepository.deleteDailyTask(taskId) }
+  }
+
+  fun clearCompletedDailyTasks() {
+    viewModelScope.launch { settingsRepository.clearCompletedDailyTasks() }
+  }
+
+  fun openSystemWifiPanel() {
+    val appContext = getApplication<Application>()
+    val panelIntent =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        Intent(Settings.Panel.ACTION_WIFI).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+      } else {
+        Intent(Settings.ACTION_WIFI_SETTINGS).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+      }
+    val started = runCatching { appContext.startActivity(panelIntent) }.isSuccess
+    if (!started) {
+      runCatching {
+        appContext.startActivity(
+          Intent(Settings.ACTION_WIFI_SETTINGS).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+        )
+      }
+    }
+  }
+
+  fun setFlipToFocusEnabled(enabled: Boolean) {
+    if (!enabled) isFlipToFocusActiveFlow.value = false
+    viewModelScope.launch { settingsRepository.setFlipToFocusEnabled(enabled) }
+  }
+
+  fun onFlipToFocusChanged(active: Boolean) {
+    isFlipToFocusActiveFlow.value = active
+  }
+
+  fun setAmbientLightAdaptiveEnabled(enabled: Boolean) {
+    viewModelScope.launch { settingsRepository.setAmbientLightAdaptiveEnabled(enabled) }
+  }
+
+  fun setWeatherPhysicsShimmerEnabled(enabled: Boolean) {
+    viewModelScope.launch { settingsRepository.setWeatherPhysicsShimmerEnabled(enabled) }
+  }
+
+  fun setShakeGestureAction(action: ShakeGestureAction) {
+    viewModelScope.launch { settingsRepository.setShakeGestureAction(action) }
+  }
+
+  fun setStepCounterEnabled(enabled: Boolean) {
+    viewModelScope.launch { settingsRepository.setStepCounterEnabled(enabled) }
+  }
+
+  fun setDailyStepGoal(goal: Int) {
+    viewModelScope.launch { settingsRepository.setDailyStepGoal(goal) }
+  }
+
+  fun onRawStepSample(rawTotalSteps: Int) {
+    viewModelScope.launch {
+      settingsRepository.recordRawStepSample(
+        rawTotalSteps = rawTotalSteps,
+        computeDelta = SensorMath::computeStepsDeltaToday,
+      )
+    }
+  }
+
+  fun setCompassBarometerEnabled(enabled: Boolean) {
+    viewModelScope.launch { settingsRepository.setCompassBarometerEnabled(enabled) }
+  }
+
+  fun onBarometerPressureSample(pressureHpa: Float) {
+    currentPressureHpaFlow.value = pressureHpa
+    viewModelScope.launch {
+      settingsRepository.recordBarometerSample(pressureHpa, System.currentTimeMillis())
+    }
+  }
+
+  fun setDeskClockModeEnabled(enabled: Boolean) {
+    viewModelScope.launch { settingsRepository.setDeskClockModeEnabled(enabled) }
+  }
+
+  fun setActiveHomeMode(mode: HomeMode) {
+    viewModelScope.launch { settingsRepository.setActiveHomeMode(mode) }
+  }
+
+  fun setAutoSwitchHomeMode(enabled: Boolean) {
+    viewModelScope.launch { settingsRepository.setAutoSwitchHomeMode(enabled) }
+  }
+
+  fun setModeFavorites(mode: HomeMode, apps: List<AppInfo>) {
+    viewModelScope.launch {
+      settingsRepository.setModeFavorites(mode, apps.map { it.componentKey })
+    }
+  }
+
+  fun setWindDownEnabled(enabled: Boolean) {
+    viewModelScope.launch { settingsRepository.setWindDownEnabled(enabled) }
+  }
+
+  fun setWindDownSchedule(startMinutes: Int, endMinutes: Int) {
+    viewModelScope.launch { settingsRepository.setWindDownSchedule(startMinutes, endMinutes) }
+  }
+
+  fun setTomorrowPriority(priority: String) {
+    viewModelScope.launch { settingsRepository.setTomorrowPriority(priority) }
+  }
+
+  fun setNowPlayingEnabled(enabled: Boolean) {
+    viewModelScope.launch { settingsRepository.setNowPlayingEnabled(enabled) }
+  }
+
+  fun setFocusChimesEnabled(enabled: Boolean) {
+    viewModelScope.launch { settingsRepository.setFocusChimesEnabled(enabled) }
+  }
+
+  fun setSwipeAppShortcutsEnabled(enabled: Boolean) {
+    viewModelScope.launch { settingsRepository.setSwipeAppShortcutsEnabled(enabled) }
+  }
+
+  fun setClockFormat(format: ClockFormatPreference) {
+    viewModelScope.launch { settingsRepository.setClockFormat(format) }
+  }
+
+  fun setTemperatureUnit(unit: TemperatureUnit) {
+    viewModelScope.launch { settingsRepository.setTemperatureUnit(unit) }
+  }
+
+  fun setNotificationBadgesEnabled(enabled: Boolean) {
+    viewModelScope.launch { settingsRepository.setNotificationBadgesEnabled(enabled) }
+  }
+
+  fun setSelectedIconPackPackage(packageName: String?) {
+    viewModelScope.launch {
+      settingsRepository.setSelectedIconPackPackage(packageName)
+      appRepository.clearIconCache()
+      refreshInstalledApps()
+    }
+  }
+
+  fun addPinnedWidgetId(widgetId: Int) {
+    viewModelScope.launch { settingsRepository.addPinnedWidgetId(widgetId) }
+  }
+
+  fun removePinnedWidgetId(widgetId: Int) {
+    viewModelScope.launch { settingsRepository.removePinnedWidgetId(widgetId) }
+  }
+
   fun resetLayout() {
     viewModelScope.launch {
       selectedAppKeyFlow.value = null
+      isFlipToFocusActiveFlow.value = false
+      FocusTimerAlertManager.cancelCompletionAlert(getApplication())
       appRepository.clearCustomWallpaper(uiState.value.settings.customWallpaperPath)
+      appRepository.clearIconCache()
       settingsRepository.resetLayout()
+      refreshInstalledApps()
     }
   }
 }

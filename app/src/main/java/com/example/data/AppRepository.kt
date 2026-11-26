@@ -44,6 +44,14 @@ import kotlinx.coroutines.withContext
 class AppRepository(private val context: Context) {
 
   private val packageManager: PackageManager = context.packageManager
+  private val iconPackManager = IconPackManager(context)
+
+  fun loadInstalledIconPacks(): List<IconPackInfo> = iconPackManager.loadInstalledIconPacks()
+
+  fun clearIconCache() {
+    synchronized(iconCacheLock) { iconCache.evictAll() }
+    iconPackManager.clearCache()
+  }
 
   private val iconCache =
     object : LruCache<String, CachedIcon>(MAX_CACHED_ICONS) {
@@ -203,8 +211,9 @@ class AppRepository(private val context: Context) {
     }
   }
 
-  suspend fun loadInstalledAppEntries(): List<InstalledAppEntry> =
+  suspend fun loadInstalledAppEntries(iconPackPackage: String? = null): List<InstalledAppEntry> =
     withContext(Dispatchers.IO) {
+      val packTag = iconPackPackage?.takeIf { it.isNotBlank() }
       val launcherIntent =
         Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) }
 
@@ -227,10 +236,12 @@ class AppRepository(private val context: Context) {
             val pkg = info.activityInfo.packageName
             val cls = info.activityInfo.name
             val key = "$pkg/$cls"
+            val cacheKey = if (packTag == null) key else "$key|pack:$packTag"
             val stamp = computeApkStamp(info)
             val label = info.loadLabel(packageManager)?.toString()?.trim().orEmpty().ifEmpty { pkg }
             val cached =
-              synchronized(iconCacheLock) { iconCache.get(key) } ?: loadFromDiskCache(key, stamp)
+              synchronized(iconCacheLock) { iconCache.get(cacheKey) }
+                ?: loadFromDiskCache(cacheKey, stamp)
             val appInfo = info.activityInfo.applicationInfo
             val category =
               appInfo?.category ?: android.content.pm.ApplicationInfo.CATEGORY_UNDEFINED
@@ -278,9 +289,10 @@ class AppRepository(private val context: Context) {
                     activityInfo.label?.toString()?.trim().orEmpty().ifEmpty {
                       component.packageName
                     }
+                  val cacheKey = if (packTag == null) key else "$key|pack:$packTag"
                   val cached =
-                    synchronized(iconCacheLock) { iconCache.get(key) }
-                      ?: loadFromDiskCache(key, stamp)
+                    synchronized(iconCacheLock) { iconCache.get(cacheKey) }
+                      ?: loadFromDiskCache(cacheKey, stamp)
                   val appInfo = activityInfo.applicationInfo
                   val systemFlag =
                     (appInfo.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0 ||
@@ -317,18 +329,29 @@ class AppRepository(private val context: Context) {
         .toList()
     }
 
-  suspend fun loadIconForEntry(entry: InstalledAppEntry): LoadedIconAssets =
+  suspend fun loadIconForEntry(
+    entry: InstalledAppEntry,
+    iconPackPackage: String? = null,
+  ): LoadedIconAssets =
     withContext(iconLoaderDispatcher) {
-      val key = entry.componentKey
-      synchronized(iconCacheLock) { iconCache.get(key) }?.let { cached ->
+      val packTag = iconPackPackage?.takeIf { it.isNotBlank() }
+      val cacheKey = if (packTag == null) entry.componentKey else "${entry.componentKey}|pack:$packTag"
+      synchronized(iconCacheLock) { iconCache.get(cacheKey) }?.let { cached ->
         return@withContext cached.toAssets()
       }
-      loadFromDiskCache(key, entry.apkStamp)?.let { diskCached ->
+      loadFromDiskCache(cacheKey, entry.apkStamp)?.let { diskCached ->
         return@withContext diskCached.toAssets()
       }
 
+      val packDrawable =
+        if (packTag != null) {
+          iconPackManager.loadDrawableForComponent(packTag, entry.packageName, entry.activityName)
+        } else {
+          null
+        }
       val drawable =
-        entry.launcherActivityInfo?.getBadgedIcon(0)
+        packDrawable
+          ?: entry.launcherActivityInfo?.getBadgedIcon(0)
           ?: entry.resolveInfo?.loadIcon(packageManager)
           ?: packageManager.defaultActivityIcon
       val isAdaptive = drawable is AdaptiveIconDrawable
@@ -340,7 +363,7 @@ class AppRepository(private val context: Context) {
       val accentArgb = extractHarmonizedAccentArgb(drawable)
 
       saveToDiskCache(
-        componentKey = key,
+        componentKey = cacheKey,
         apkStamp = entry.apkStamp,
         bitmap = bitmap,
         foregroundBitmap = fgBitmap,
@@ -360,7 +383,7 @@ class AppRepository(private val context: Context) {
           accentArgb = accentArgb,
           hasMonochromeLayer = hasMono,
         )
-      synchronized(iconCacheLock) { iconCache.put(key, cached) }
+      synchronized(iconCacheLock) { iconCache.put(cacheKey, cached) }
       cached.toAssets()
     }
 
@@ -848,14 +871,14 @@ class AppRepository(private val context: Context) {
   }
 
   @Suppress("WrongConstant", "PrivateApi")
-  fun expandNotificationShade() {
+  fun expandNotificationShade(): Boolean =
     runCatching {
-      val statusBarService = context.getSystemService("statusbar") ?: return
+      val statusBarService = context.getSystemService("statusbar") ?: return false
       val statusBarManagerClass = Class.forName("android.app.StatusBarManager")
       val expandMethod = statusBarManagerClass.getMethod("expandNotificationsPanel")
       expandMethod.invoke(statusBarService)
-    }
-  }
+      true
+    }.getOrDefault(false)
 
   companion object {
     const val ICON_BITMAP_SIZE_PX = 96

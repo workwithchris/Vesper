@@ -102,19 +102,21 @@ fun SynthwaveClockWidget(
         }
       }
 
-      Spacer(modifier = Modifier.width(8.dp))
+      if (amPmLabel.isNotBlank()) {
+        Spacer(modifier = Modifier.width(8.dp))
 
-      Text(
-        text = amPmLabel.uppercase(),
-        style =
-          MaterialTheme.typography.titleMedium.copy(
-            fontFamily = JetBrainsMonoFamily,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 14.sp,
-          ),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(bottom = 8.dp),
-      )
+        Text(
+          text = amPmLabel.uppercase(),
+          style =
+            MaterialTheme.typography.titleMedium.copy(
+              fontFamily = JetBrainsMonoFamily,
+              fontWeight = FontWeight.SemiBold,
+              fontSize = 14.sp,
+            ),
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.padding(bottom = 8.dp),
+        )
+      }
 
       if (batteryPercent != null) {
         Spacer(modifier = Modifier.width(10.dp))
