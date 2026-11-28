@@ -57,7 +57,6 @@ import androidx.compose.material.icons.outlined.LockClock
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.NightsStay
-import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PanToolAlt
 import androidx.compose.material.icons.outlined.QueryStats
@@ -112,8 +111,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
-import com.example.media.hasNotificationListenerAccess
-import com.example.media.openNotificationListenerSettings
 import com.example.model.AccentOption
 import com.example.model.AdaptiveIconShape
 import com.example.model.AppFolder
@@ -269,7 +266,6 @@ fun SettingsScreen(
   var showAboutDialog by remember { mutableStateOf(false) }
   var showPrivacyDialog by remember { mutableStateOf(false) }
   var showLicensesDialog by remember { mutableStateOf(false) }
-  var showNotificationDisclosureDialog by remember { mutableStateOf(false) }
   var showShakeActionDialog by remember { mutableStateOf(false) }
   var showStepGoalDialog by remember { mutableStateOf(false) }
   var showHomeModeDialog by remember { mutableStateOf(false) }
@@ -320,11 +316,6 @@ fun SettingsScreen(
       "focus_mode" -> showFocusScheduleDialog = true
       "backup_restore" -> showBackupDialog = true
       "about_privacy" -> showPrivacyDialog = true
-      "notifications_badges" -> {
-        if (!hasNotificationListenerAccess(context)) {
-          showNotificationDisclosureDialog = true
-        }
-      }
       "hidden_apps" -> {
         if (settings.lockHiddenApps) {
           runBiometricOrCredentialAuth(
@@ -949,37 +940,6 @@ fun SettingsScreen(
           testTag = "now_playing_switch",
         )
 
-        SettingsToggleRow(
-          icon = Icons.Outlined.NotificationsActive,
-          title = "Unread notification dots",
-          checked = settings.notificationBadgesEnabled,
-          onCheckedChange = { enable ->
-            onToggleNotificationBadges(enable)
-            if (enable && !hasNotificationListenerAccess(context)) {
-              showNotificationDisclosureDialog = true
-            }
-          },
-          accentColor = accentColor,
-          testTag = "notification_badges_switch",
-        )
-
-        if (settings.nowPlayingEnabled || settings.notificationBadgesEnabled) {
-          val mediaAccessGranted = remember(uiState) { hasNotificationListenerAccess(context) }
-          SettingsValueRow(
-            icon = Icons.Outlined.NotificationsActive,
-            title = "Media & notification access",
-            value = if (mediaAccessGranted) "Connected" else "Grant access",
-            onClick = {
-              if (mediaAccessGranted) {
-                openNotificationListenerSettings(context)
-              } else {
-                showNotificationDisclosureDialog = true
-              }
-            },
-            testTag = "settings_media_access_row",
-          )
-        }
-
         SectionDivider()
         SectionHeader("SENSORS & MOTION")
 
@@ -1364,16 +1324,6 @@ fun SettingsScreen(
         }
       },
       onDismiss = { showIconPackDialog = false },
-    )
-  }
-
-  if (showNotificationDisclosureDialog) {
-    NotificationAccessDisclosureDialog(
-      onDismiss = { showNotificationDisclosureDialog = false },
-      onProceedToSystemSettings = {
-        showNotificationDisclosureDialog = false
-        openNotificationListenerSettings(context)
-      },
     )
   }
 

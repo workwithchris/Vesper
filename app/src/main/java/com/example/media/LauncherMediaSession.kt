@@ -1,97 +1,25 @@
 package com.example.media
 
-import android.app.Notification
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.media.MediaMetadata
-import android.media.session.MediaController
-import android.media.session.MediaSessionManager
-import android.media.session.PlaybackState
-import android.provider.Settings
-import android.service.notification.NotificationListenerService
-import android.service.notification.StatusBarNotification
+import android.media.AudioManager
+import android.os.SystemClock
+import android.view.KeyEvent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-
-/**
- * Privacy-first in-memory registry of active unread notification counts per package.
- * Never persists, logs, or reads message body text — only tracks package counts in RAM.
- */
-object NotificationBadgeRegistry {
-  private val _counts = MutableStateFlow<Map<String, Int>>(emptyMap())
-  val counts: StateFlow<Map<String, Int>> = _counts.asStateFlow()
-
-  internal fun updateFromActiveNotifications(notifications: Array<StatusBarNotification>?) {
-    if (notifications == null) {
-      _counts.value = emptyMap()
-      return
-    }
-    val map = mutableMapOf<String, Int>()
-    for (sbn in notifications) {
-      val notification = sbn.notification ?: continue
-      val flags = notification.flags
-      val isOngoing = (flags and Notification.FLAG_ONGOING_EVENT) != 0
-      val isForeground = (flags and Notification.FLAG_FOREGROUND_SERVICE) != 0
-      val isGroupSummary = (flags and Notification.FLAG_GROUP_SUMMARY) != 0
-      if (isOngoing || isForeground || isGroupSummary) continue
-      val pkg = sbn.packageName ?: continue
-      map[pkg] = (map[pkg] ?: 0) + 1
-    }
-    _counts.value = map
-  }
-
-  internal fun clear() {
-    _counts.value = emptyMap()
-  }
-}
-
-/**
- * Standard Android NotificationListenerService used solely on-device to read active
- * MediaSession playback controls and compute unread package badge counts.
- */
-class LauncherNotificationListenerService : NotificationListenerService() {
-
-  override fun onListenerConnected() {
-    super.onListenerConnected()
-    refreshBadges()
-  }
-
-  override fun onNotificationPosted(sbn: StatusBarNotification?) {
-    super.onNotificationPosted(sbn)
-    refreshBadges()
-  }
-
-  override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-    super.onNotificationRemoved(sbn)
-    refreshBadges()
-  }
-
-  override fun onListenerDisconnected() {
-    super.onListenerDisconnected()
-    NotificationBadgeRegistry.clear()
-  }
-
-  private fun refreshBadges() {
-    val active = runCatching { activeNotifications }.getOrNull()
-    NotificationBadgeRegistry.updateFromActiveNotifications(active)
-  }
-}
+import kotlinx.coroutines.delay
 
 @Immutable
 data class NowPlayingState(
@@ -100,7 +28,6 @@ data class NowPlayingState(
   val artist: String = "",
   val packageName: String? = null,
   val isPlaying: Boolean = false,
-  val hasListenerAccess: Boolean = false,
   val albumArt: ImageBitmap? = null,
   val durationMs: Long = 0L,
   val positionMs: Long = 0L,
@@ -114,233 +41,150 @@ class NowPlayingController(
   val onSkipNext: () -> Unit,
   val onSkipPrevious: () -> Unit,
   val onOpenMediaApp: () -> Unit,
-  val onOpenAccessSettings: () -> Unit,
 )
 
-fun hasNotificationListenerAccess(context: Context): Boolean {
-  val enabledListeners =
+private data class ResolvedMusicApp(
+  val packageName: String,
+  val label: String,
+)
+
+private fun resolveDefaultMusicApp(context: Context): ResolvedMusicApp? {
+  val musicIntent =
+    Intent(Intent.ACTION_MAIN).apply {
+      addCategory(Intent.CATEGORY_APP_MUSIC)
+    }
+  val pm = context.packageManager
+  val resolved =
     runCatching {
-      Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
-    }.getOrNull().orEmpty()
-  val component = ComponentName(context, LauncherNotificationListenerService::class.java)
-  return enabledListeners.contains(component.flattenToString()) ||
-    enabledListeners.contains(component.flattenToShortString())
+      pm.resolveActivity(musicIntent, 0)
+        ?: pm.queryIntentActivities(musicIntent, 0).firstOrNull()
+    }.getOrNull() ?: return null
+  val pkg = resolved.activityInfo?.packageName?.takeIf { it.isNotBlank() } ?: return null
+  val label = runCatching { resolved.loadLabel(pm)?.toString() }.getOrNull().orEmpty()
+  return ResolvedMusicApp(packageName = pkg, label = label.ifBlank { "Music" })
 }
 
-fun openNotificationListenerSettings(context: Context) {
+private fun dispatchMediaKey(audioManager: AudioManager?, keyCode: Int) {
+  if (audioManager == null) return
+  val now = SystemClock.uptimeMillis()
   runCatching {
-    context.startActivity(
-      Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
-        flags = Intent.FLAG_ACTIVITY_NEW_TASK
-      }
-    )
+    audioManager.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+    audioManager.dispatchMediaKeyEvent(KeyEvent(now, now + 15L, KeyEvent.ACTION_UP, keyCode, 0))
   }
 }
 
-private fun extractScaledAlbumArt(meta: MediaMetadata?): ImageBitmap? {
-  if (meta == null) return null
-  val raw =
-    meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-      ?: meta.getBitmap(MediaMetadata.METADATA_KEY_ART)
-      ?: meta.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
-      ?: return null
-  return runCatching {
-    val target = 96
-    val scaled =
-      if (raw.width > target || raw.height > target) {
-        Bitmap.createScaledBitmap(raw, target, target, true)
-      } else {
-        raw
-      }
-    scaled.asImageBitmap()
-  }.getOrNull()
-}
-
+/**
+ * Zero-permission media playback controller powered by Android [AudioManager].
+ * Avoids BIND_NOTIFICATION_LISTENER_SERVICE so the APK stays privacy-minimal and passes
+ * Google Play Protect Enhanced Fraud Protection cleanly.
+ */
 @Composable
 fun rememberNowPlayingController(enabled: Boolean): NowPlayingController {
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
-  var activeController by remember { mutableStateOf<MediaController?>(null) }
-  var nowPlaying by remember(enabled) {
-    mutableStateOf(
-      NowPlayingState(hasListenerAccess = hasNotificationListenerAccess(context))
-    )
+  val audioManager = remember(context) {
+    runCatching { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }.getOrNull()
+  }
+  val defaultMusicApp = remember(context) { resolveDefaultMusicApp(context) }
+
+  var isResumed by remember(lifecycleOwner) {
+    mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+  }
+  var isMusicActive by remember(enabled) {
+    mutableStateOf(enabled && runCatching { audioManager?.isMusicActive == true }.getOrDefault(false))
+  }
+  var lastActiveElapsedMs by remember { mutableLongStateOf(0L) }
+  var pollTrigger by remember { mutableLongStateOf(0L) }
+
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_RESUME -> isResumed = true
+        Lifecycle.Event.ON_PAUSE -> isResumed = false
+        else -> Unit
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
   }
 
-  DisposableEffect(enabled, context, lifecycleOwner) {
+  LaunchedEffect(enabled, isResumed, pollTrigger) {
     if (!enabled) {
-      activeController = null
-      nowPlaying = NowPlayingState(hasListenerAccess = hasNotificationListenerAccess(context))
-      onDispose {}
-    } else {
-      val manager =
-        runCatching {
-          context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
-        }.getOrNull()
-      val component = ComponentName(context, LauncherNotificationListenerService::class.java)
-      var currentObserved: MediaController? = null
-
-      fun snapshotFromController(controller: MediaController?, hasAccess: Boolean): NowPlayingState {
-        if (controller == null) return NowPlayingState(hasListenerAccess = hasAccess)
-        val meta = controller.metadata
-        val title =
-          meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
-            ?: meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
-            ?: ""
-        val artist =
-          meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
-            ?: meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
-            ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
-            ?: ""
-        val playbackState = controller.playbackState
-        val playback = playbackState?.state ?: PlaybackState.STATE_NONE
-        val playing = playback == PlaybackState.STATE_PLAYING || playback == PlaybackState.STATE_BUFFERING
-        val visible =
-          title.isNotBlank() &&
-            playback != PlaybackState.STATE_NONE &&
-            playback != PlaybackState.STATE_STOPPED
-        val duration = (meta?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L).coerceAtLeast(0L)
-        val position = (playbackState?.position ?: 0L).coerceAtLeast(0L)
-        val speed = playbackState?.playbackSpeed ?: if (playing) 1f else 0f
-        val updatedAt = playbackState?.lastPositionUpdateTime ?: 0L
-        return NowPlayingState(
-          isActive = visible,
-          title = title,
-          artist = artist,
-          packageName = controller.packageName,
-          isPlaying = playing,
-          hasListenerAccess = hasAccess,
-          albumArt = extractScaledAlbumArt(meta),
-          durationMs = duration,
-          positionMs = position,
-          playbackSpeed = speed,
-          lastPositionUpdateElapsedMs = updatedAt,
-        )
+      isMusicActive = false
+      lastActiveElapsedMs = 0L
+      return@LaunchedEffect
+    }
+    while (isResumed) {
+      val active = runCatching { audioManager?.isMusicActive == true }.getOrDefault(false)
+      isMusicActive = active
+      if (active) {
+        lastActiveElapsedMs = SystemClock.elapsedRealtime()
       }
-
-      val controllerCallback =
-        object : MediaController.Callback() {
-          override fun onPlaybackStateChanged(state: PlaybackState?) {
-            nowPlaying = snapshotFromController(currentObserved, hasAccess = true)
-          }
-
-          override fun onMetadataChanged(metadata: MediaMetadata?) {
-            nowPlaying = snapshotFromController(currentObserved, hasAccess = true)
-          }
-
-          override fun onSessionDestroyed() {
-            currentObserved = null
-            activeController = null
-            nowPlaying = NowPlayingState(hasListenerAccess = hasNotificationListenerAccess(context))
-          }
-        }
-
-      fun bindToBestController(controllers: List<MediaController>?) {
-        val chosen =
-          controllers
-            ?.firstOrNull { c ->
-              val st = c.playbackState?.state
-              st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING
-            }
-            ?: controllers?.firstOrNull { c ->
-              val title =
-                c.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
-                  ?: c.metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
-              !title.isNullOrBlank()
-            }
-
-        if (currentObserved?.sessionToken != chosen?.sessionToken) {
-          runCatching { currentObserved?.unregisterCallback(controllerCallback) }
-          currentObserved = chosen
-          activeController = chosen
-          runCatching { chosen?.registerCallback(controllerCallback) }
-        }
-        nowPlaying = snapshotFromController(chosen, hasAccess = true)
-      }
-
-      val sessionsListener =
-        MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
-          bindToBestController(controllers)
-        }
-
-      var listenerRegistered = false
-
-      fun registerSessions() {
-        val access = hasNotificationListenerAccess(context)
-        if (!access || manager == null) {
-          currentObserved = null
-          activeController = null
-          nowPlaying = NowPlayingState(hasListenerAccess = access)
-          return
-        }
-        runCatching {
-          if (!listenerRegistered) {
-            manager.addOnActiveSessionsChangedListener(sessionsListener, component)
-            listenerRegistered = true
-          }
-          bindToBestController(manager.getActiveSessions(component))
-        }.onFailure {
-          nowPlaying = NowPlayingState(hasListenerAccess = false)
-        }
-      }
-
-      fun unregisterSessions() {
-        runCatching { currentObserved?.unregisterCallback(controllerCallback) }
-        currentObserved = null
-        activeController = null
-        if (listenerRegistered && manager != null) {
-          runCatching { manager.removeOnActiveSessionsChangedListener(sessionsListener) }
-          listenerRegistered = false
-        }
-      }
-
-      if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-        registerSessions()
-      }
-      val observer = LifecycleEventObserver { _, event ->
-        when (event) {
-          Lifecycle.Event.ON_RESUME -> registerSessions()
-          Lifecycle.Event.ON_PAUSE -> unregisterSessions()
-          else -> Unit
-        }
-      }
-      lifecycleOwner.lifecycle.addObserver(observer)
-      onDispose {
-        lifecycleOwner.lifecycle.removeObserver(observer)
-        unregisterSessions()
-      }
+      delay(1_500L)
     }
   }
 
-  return remember(nowPlaying, activeController, context) {
+  val recentlyPaused =
+    !isMusicActive &&
+      lastActiveElapsedMs > 0L &&
+      (SystemClock.elapsedRealtime() - lastActiveElapsedMs) <= 20_000L
+
+  val nowPlaying =
+    remember(enabled, isMusicActive, recentlyPaused, defaultMusicApp) {
+      val visible = enabled && (isMusicActive || recentlyPaused)
+      if (!visible) {
+        NowPlayingState()
+      } else {
+        val subtitle =
+          when {
+            defaultMusicApp != null && isMusicActive -> "${defaultMusicApp.label} · Playing"
+            defaultMusicApp != null -> "${defaultMusicApp.label} · Paused"
+            isMusicActive -> "Audio active · Tap to open"
+            else -> "Paused · Tap to resume"
+          }
+        NowPlayingState(
+          isActive = true,
+          title = if (isMusicActive) "Now Playing" else "Playback Paused",
+          artist = subtitle,
+          packageName = defaultMusicApp?.packageName,
+          isPlaying = isMusicActive,
+        )
+      }
+    }
+
+  return remember(nowPlaying, audioManager, context, defaultMusicApp) {
     NowPlayingController(
       state = nowPlaying,
       onPlayPause = {
-        val ctrl = activeController
-        if (ctrl != null) {
-          runCatching {
-            if (nowPlaying.isPlaying) ctrl.transportControls.pause()
-            else ctrl.transportControls.play()
-          }
-        }
+        dispatchMediaKey(audioManager, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+        lastActiveElapsedMs = SystemClock.elapsedRealtime()
+        isMusicActive = !isMusicActive
+        pollTrigger++
       },
       onSkipNext = {
-        runCatching { activeController?.transportControls?.skipToNext() }
+        dispatchMediaKey(audioManager, KeyEvent.KEYCODE_MEDIA_NEXT)
+        lastActiveElapsedMs = SystemClock.elapsedRealtime()
+        pollTrigger++
       },
       onSkipPrevious = {
-        runCatching { activeController?.transportControls?.skipToPrevious() }
+        dispatchMediaKey(audioManager, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+        lastActiveElapsedMs = SystemClock.elapsedRealtime()
+        pollTrigger++
       },
       onOpenMediaApp = {
-        val pkg = nowPlaying.packageName
-        if (!pkg.isNullOrBlank()) {
-          runCatching {
-            context.packageManager.getLaunchIntentForPackage(pkg)?.apply {
-              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }?.let(context::startActivity)
+        val pkg = defaultMusicApp?.packageName
+        val launchIntent =
+          if (!pkg.isNullOrBlank()) {
+            context.packageManager.getLaunchIntentForPackage(pkg)
+          } else {
+            null
           }
+            ?: Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_APP_MUSIC) }
+        runCatching {
+          launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          context.startActivity(launchIntent)
         }
       },
-      onOpenAccessSettings = { openNotificationListenerSettings(context) },
     )
   }
 }

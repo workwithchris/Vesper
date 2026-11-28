@@ -10,6 +10,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -17,6 +21,7 @@ import com.example.MainActivity
 import com.example.R
 
 object FocusTimerAlertManager {
+  private const val TAG = "FocusTimerAlertManager"
   const val CHANNEL_ID = "vesper_focus_timers"
   const val EXTRA_TITLE = "extra_focus_title"
   const val EXTRA_BODY = "extra_focus_body"
@@ -25,6 +30,10 @@ object FocusTimerAlertManager {
   private const val NOTIFICATION_ID = 4109
 
   fun hasNotificationPermission(context: Context): Boolean {
+    val notificationsEnabled =
+      runCatching { NotificationManagerCompat.from(context).areNotificationsEnabled() }
+        .getOrDefault(true)
+    if (!notificationsEnabled) return false
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
         PackageManager.PERMISSION_GRANTED
@@ -104,12 +113,35 @@ object FocusTimerAlertManager {
     )
   }
 
+  /**
+   * Posts the focus completion notification when permitted (API 33+ POST_NOTIFICATIONS granted,
+   * or older SDKs with system notifications enabled). Falls back to an in-app/system Toast cue
+   * when permission is denied or notifications are disabled.
+   *
+   * @return true if the system notification was posted, false if the fallback path was used.
+   */
   internal fun postCompletionNotification(
     context: Context,
     title: String,
     body: String,
-  ) {
-    if (!hasNotificationPermission(context)) return
+  ): Boolean {
+    val resolvedTitle = title.ifBlank { context.getString(R.string.focus_timer_done_title) }
+    val resolvedBody = body.ifBlank { context.getString(R.string.focus_timer_done_body) }
+    val notificationManager = NotificationManagerCompat.from(context)
+
+    val canPostNotification =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+          PackageManager.PERMISSION_GRANTED && notificationManager.areNotificationsEnabled()
+      } else {
+        notificationManager.areNotificationsEnabled()
+      }
+
+    if (!canPostNotification) {
+      triggerFallbackAlert(context, resolvedTitle, resolvedBody)
+      return false
+    }
+
     ensureNotificationChannel(context)
     val openHomeIntent =
       Intent(context, MainActivity::class.java).apply {
@@ -127,22 +159,44 @@ object FocusTimerAlertManager {
     val notification =
       NotificationCompat.Builder(context, CHANNEL_ID)
         .setSmallIcon(R.mipmap.ic_launcher)
-        .setContentTitle(title.ifBlank { context.getString(R.string.focus_timer_done_title) })
-        .setContentText(body.ifBlank { context.getString(R.string.focus_timer_done_body) })
+        .setContentTitle(resolvedTitle)
+        .setContentText(resolvedBody)
         .setAutoCancel(true)
         .setPriority(NotificationCompat.PRIORITY_DEFAULT)
         .setContentIntent(contentIntent)
         .build()
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-      ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-        PackageManager.PERMISSION_GRANTED
-    ) {
-      return
+
+    return try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+          PackageManager.PERMISSION_GRANTED
+      ) {
+        triggerFallbackAlert(context, resolvedTitle, resolvedBody)
+        false
+      } else {
+        notificationManager.notify(NOTIFICATION_ID, notification)
+        true
+      }
+    } catch (e: SecurityException) {
+      Log.w(TAG, "POST_NOTIFICATIONS denied at runtime; using fallback alert", e)
+      triggerFallbackAlert(context, resolvedTitle, resolvedBody)
+      false
     }
-    try {
-      NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
-    } catch (_: SecurityException) {
-      // Permission revoked concurrently
+  }
+
+  private fun triggerFallbackAlert(
+    context: Context,
+    title: String,
+    body: String,
+  ) {
+    val appContext = context.applicationContext ?: context
+    val message = "$title — $body"
+    runCatching {
+      Handler(Looper.getMainLooper()).post {
+        runCatching {
+          Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
+        }
+      }
     }
   }
 }
@@ -152,8 +206,8 @@ class FocusTimerReceiver : BroadcastReceiver() {
     val title = intent.getStringExtra(FocusTimerAlertManager.EXTRA_TITLE).orEmpty()
     val body = intent.getStringExtra(FocusTimerAlertManager.EXTRA_BODY).orEmpty()
     val playChime = intent.getBooleanExtra(FocusTimerAlertManager.EXTRA_PLAY_CHIME, true)
-    FocusTimerAlertManager.postCompletionNotification(context, title, body)
-    if (playChime) {
+    val notificationPosted = FocusTimerAlertManager.postCompletionNotification(context, title, body)
+    if (playChime || !notificationPosted) {
       FocusChimePlayer.playEndChime(context, enabled = true)
     }
   }

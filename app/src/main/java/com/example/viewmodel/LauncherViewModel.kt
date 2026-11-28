@@ -14,7 +14,6 @@ import com.example.data.DeviceLocationResult
 import com.example.data.IconPackInfo
 import com.example.data.SettingsRepository
 import com.example.data.WeatherRepository
-import com.example.media.NotificationBadgeRegistry
 import com.example.model.AccentOption
 import com.example.model.AdaptiveIconShape
 import com.example.model.AlphabetSection
@@ -152,7 +151,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val todaySteps: Int,
     val flipToFocusActive: Boolean,
     val barometerTrend: BarometerTrend,
-    val badgeCounts: Map<String, Int>,
     val iconPacks: List<IconPackInfo>,
   )
 
@@ -162,17 +160,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       isFlipToFocusActiveFlow,
       currentPressureHpaFlow,
       settingsRepository.barometerBaselineHpaFlow,
-      NotificationBadgeRegistry.counts,
       availableIconPacksFlow,
-    ) { values ->
-      val steps = values[0] as Int
-      val flipActive = values[1] as Boolean
-      val currentHpa = values[2] as Float?
-      val baselineHpa = values[3] as Float?
-      @Suppress("UNCHECKED_CAST")
-      val badges = values[4] as Map<String, Int>
-      @Suppress("UNCHECKED_CAST")
-      val packs = values[5] as List<IconPackInfo>
+    ) { steps, flipActive, currentHpa, baselineHpa, packs ->
       val trend =
         if (currentHpa == null) BarometerTrend.STEADY
         else SensorMath.classifyPressureTrend(currentHpa, baselineHpa)
@@ -180,7 +169,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         todaySteps = steps,
         flipToFocusActive = flipActive,
         barometerTrend = trend,
-        badgeCounts = badges,
         iconPacks = packs,
       )
     }
@@ -363,8 +351,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       val resolvedPending = trans.pendingMindful?.let { appByKey[it.componentKey] ?: it }
 
       val matchedSettings = SmartSearchEngine.searchSettings(trimmedQuery)
-      val effectiveBadges =
-        if (settings.notificationBadgesEnabled) sensorSnap.badgeCounts else emptyMap()
 
       LauncherUiState(
         isLoading = core.isLoading,
@@ -399,7 +385,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         barometerTrend = sensorSnap.barometerTrend,
         effectiveHomeMode = effectiveHomeMode,
         isWindDownActive = windDownActive,
-        badgeCountsByPackage = effectiveBadges,
+        badgeCountsByPackage = emptyMap(),
         matchedSettingsTargets = matchedSettings,
         availableIconPacks = sensorSnap.iconPacks,
       )

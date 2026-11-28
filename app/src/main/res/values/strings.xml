@@ -20,12 +20,6 @@
     <string name="create_folder">Create folder</string>
     <string name="replay_welcome">Replay welcome setup</string>
 
-    <!-- Prominent Disclosures & Privacy -->
-    <string name="notification_access_disclosure_title">On-Device Notification Access</string>
-    <string name="notification_access_disclosure_body">Vesper uses Android Notification Access strictly on your device to:\n\n• Show live Now-Playing track controls on your Home screen\n• Display subtle unread badge dots on your apps and folders\n\nVesper never stores notification text, never logs your messages, and never sends notification data off your device.</string>
-    <string name="notification_access_disclosure_confirm">Open Android Settings</string>
-    <string name="notification_access_disclosure_cancel">Not now</string>
-
     <!-- Focus Timer Notifications -->
     <string name="focus_notification_channel_name">Focus Timers</string>
     <string name="focus_notification_channel_desc">Gentle reminders when a Focus session or timed app launch completes</string>

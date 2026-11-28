@@ -53,11 +53,11 @@ object SmartSearchEngine {
         keywords = listOf("mode", "work", "calm", "weekend", "wind down", "winddown", "evening", "sanctuary", "bedtime"),
       ),
       SettingsSearchTarget(
-        id = "notifications_media",
-        title = "Now-Playing & Unread Badges",
-        subtitle = "Home media controls, unread dots & Notification Access",
+        id = "now_playing_media",
+        title = "Now-Playing Media Controls",
+        subtitle = "Zero-permission playback controls on your Home screen",
         sectionKey = "home_modes",
-        keywords = listOf("music", "media", "now playing", "badge", "badges", "dot", "dots", "notification"),
+        keywords = listOf("music", "media", "now playing", "audio", "playback"),
       ),
       SettingsSearchTarget(
         id = "focus_mindful",

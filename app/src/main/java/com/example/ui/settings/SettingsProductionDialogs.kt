@@ -18,11 +18,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.VerifiedUser
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -33,80 +30,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.BuildConfig
-import com.example.R
 import com.example.data.IconPackInfo
-
-/**
- * Prominent in-app disclosure shown before navigating to Android Notification Access settings
- * (required for Google Play review compliance with BIND_NOTIFICATION_LISTENER_SERVICE).
- */
-@Composable
-fun NotificationAccessDisclosureDialog(
-  onDismiss: () -> Unit,
-  onProceedToSystemSettings: () -> Unit,
-) {
-  Dialog(onDismissRequest = onDismiss) {
-    Surface(
-      shape = RoundedCornerShape(22.dp),
-      color = MaterialTheme.colorScheme.surface,
-      border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-      modifier = Modifier.fillMaxWidth().testTag("notification_access_disclosure_dialog"),
-    ) {
-      Column(
-        modifier = Modifier.fillMaxWidth().padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          Icon(
-            imageVector = Icons.Outlined.NotificationsActive,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(22.dp),
-          )
-          Text(
-            text = stringResource(R.string.notification_access_disclosure_title),
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onSurface,
-          )
-        }
-        Text(
-          text = stringResource(R.string.notification_access_disclosure_body),
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.End,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          TextButton(onClick = onDismiss) {
-            Text(stringResource(R.string.notification_access_disclosure_cancel))
-          }
-          Button(
-            onClick = onProceedToSystemSettings,
-            colors =
-              ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-              ),
-            modifier = Modifier.testTag("notification_disclosure_confirm_button"),
-          ) {
-            Text(stringResource(R.string.notification_access_disclosure_confirm))
-          }
-        }
-      }
-    }
-  }
-}
 
 @Composable
 fun IconPackPickerDialog(
@@ -285,7 +214,7 @@ fun AboutPrivacyDialog(onDismiss: () -> Unit) {
           text = "• Weather & City Search: Uses Open-Meteo APIs with your chosen city or optional coarse location.\n" +
             "• Calendar Preview: Reads upcoming events strictly on-device when enabled.\n" +
             "• Activity Recognition: Reads hardware step counter strictly on-device.\n" +
-            "• Notification Access: Reads active MediaSession controls and unread package counts strictly in memory — message content is never stored or transmitted.\n" +
+            "• Now-Playing Controls: Uses standard on-device media playback keys with zero notification access.\n" +
             "• Focus Timer Notifications: Optional alerts when Focus sessions or 5m timed app windows finish.",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -173,8 +173,8 @@ class SmartFeaturesUnitTest {
     val backupMatches = SmartSearchEngine.searchSettings("backup")
     assertTrue(backupMatches.any { it.id == "backup_restore" && it.sectionKey == "backup" })
 
-    val badgeMatches = SmartSearchEngine.searchSettings("badges")
-    assertTrue(badgeMatches.any { it.id == "notifications_media" && it.sectionKey == "home_modes" })
+    val mediaMatches = SmartSearchEngine.searchSettings("now playing")
+    assertTrue(mediaMatches.any { it.id == "now_playing_media" && it.sectionKey == "home_modes" })
 
     val privacyMatches = SmartSearchEngine.searchSettings("privacy")
     assertTrue(privacyMatches.any { it.id == "about_privacy" && it.sectionKey == "about" })
